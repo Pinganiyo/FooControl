@@ -55,7 +55,7 @@ interface BeefwebApi {
     suspend fun getPlaylistItems(
         @Path("id") playlistId: String,
         @Path("range") range: String = "0:5000",
-        @Query("columns") columns: String = "%title%,%artist%,%album%,%length_seconds%,%tracknumber%,%discnumber%,%path%"
+        @Query("columns") columns: String = "%title%,%artist%,%album%,%date%,%length_seconds%,%tracknumber%,%discnumber%,%path%"
     ): Response<BeefwebPlaylistItemsResponse>
 
     @POST("api/playlists/{id}/items/play/{index}")

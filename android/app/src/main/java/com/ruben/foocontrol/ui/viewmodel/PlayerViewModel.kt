@@ -300,7 +300,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             if (fooControlPlaylist != null) {
                 val activeId = fooControlPlaylist.id
                 cachedFooControlId = activeId
-                val itemsRes = api?.getPlaylistItems(activeId, "0:2000", "%title%,%artist%,%album%,%length_seconds%,%tracknumber%,%discnumber%,%path%")
+                val itemsRes = api?.getPlaylistItems(activeId, "0:2000", "%title%,%artist%,%album%,%date%,%length_seconds%,%tracknumber%,%discnumber%,%path%")
                 val rawItems = itemsRes?.body()?.playlistItems?.items ?: emptyList()
 
                 val trackList = rawItems.mapIndexed { idx, item ->
@@ -308,10 +308,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     val title = cols.getOrNull(0) ?: "Unknown Title"
                     val artist = cols.getOrNull(1) ?: "Unknown Artist"
                     val album = cols.getOrNull(2) ?: "Unknown Album"
-                    val lengthSec = cols.getOrNull(3)?.toDoubleOrNull() ?: 0.0
-                    val trackNum = cols.getOrNull(4)?.toIntOrNull() ?: (idx + 1)
-                    val discNum = cols.getOrNull(5)?.toIntOrNull() ?: 1
-                    val path = cols.getOrNull(6) ?: ""
+                    val rawDate = cols.getOrNull(3) ?: ""
+                    val year = if (rawDate.length >= 4) rawDate.substring(0, 4) else rawDate
+                    val lengthSec = cols.getOrNull(4)?.toDoubleOrNull() ?: 0.0
+                    val trackNum = cols.getOrNull(5)?.toIntOrNull() ?: (idx + 1)
+                    val discNum = cols.getOrNull(6)?.toIntOrNull() ?: 1
+                    val path = cols.getOrNull(7) ?: ""
 
                     TrackItem(
                         id = "${activeId}_${idx}",
@@ -319,6 +321,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                         title = title,
                         artist = artist,
                         album = album,
+                        year = year,
                         duration = lengthSec,
                         trackNum = trackNum,
                         discNum = discNum,
@@ -452,7 +455,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             val plId = collectionsPlaylist.id
             _collectionsPlaylistId.value = plId
 
-            val itemsRes = api?.getPlaylistItems(plId, "0:5000", "%title%,%artist%,%album%,%length_seconds%,%tracknumber%,%discnumber%,%path%")
+            val itemsRes = api?.getPlaylistItems(plId, "0:5000", "%title%,%artist%,%album%,%date%,%length_seconds%,%tracknumber%,%discnumber%,%path%")
             val rawItems = itemsRes?.body()?.playlistItems?.items ?: emptyList()
 
             val trackList = rawItems.mapIndexed { idx, item ->
@@ -460,10 +463,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 val title = cols.getOrNull(0) ?: "Track ${idx + 1}"
                 val artist = cols.getOrNull(1) ?: "Unknown Artist"
                 val album = cols.getOrNull(2) ?: "Unknown Album"
-                val duration = cols.getOrNull(3)?.toDoubleOrNull() ?: 0.0
-                val trackNum = cols.getOrNull(4)?.toIntOrNull() ?: (idx + 1)
-                val discNum = cols.getOrNull(5)?.toIntOrNull() ?: 1
-                val path = cols.getOrNull(6) ?: ""
+                val rawDate = cols.getOrNull(3) ?: ""
+                val year = if (rawDate.length >= 4) rawDate.substring(0, 4) else rawDate
+                val duration = cols.getOrNull(4)?.toDoubleOrNull() ?: 0.0
+                val trackNum = cols.getOrNull(5)?.toIntOrNull() ?: (idx + 1)
+                val discNum = cols.getOrNull(6)?.toIntOrNull() ?: 1
+                val path = cols.getOrNull(7) ?: ""
 
                 TrackItem(
                     id = "$plId-$idx",
@@ -471,6 +476,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     title = title,
                     artist = artist,
                     album = album,
+                    year = year,
                     duration = duration,
                     trackNum = trackNum,
                     discNum = discNum,
@@ -486,11 +492,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             val albumGroups = trackList.groupBy { Pair(it.album, it.artist) }
             val albumList = albumGroups.map { (key, groupTracks) ->
                 val first = groupTracks.first()
+                val albumYear = groupTracks.map { it.year }.firstOrNull { it.isNotBlank() } ?: ""
                 AlbumItem(
                     id = "${key.first}-${key.second}",
                     name = key.first.ifEmpty { "Unknown Album" },
                     artist = key.second.ifEmpty { "Unknown Artist" },
-                    year = "",
+                    year = albumYear,
                     trackCount = groupTracks.size,
                     totalDuration = groupTracks.sumOf { it.duration },
                     playlistId = plId,

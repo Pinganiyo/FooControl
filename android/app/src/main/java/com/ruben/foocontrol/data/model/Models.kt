@@ -54,6 +54,7 @@ data class TrackItem(
     val title: String = "",
     val artist: String = "",
     val album: String = "",
+    val year: String = "",
     val duration: Double = 0.0,
     val trackNum: Int = 0,
     val discNum: Int = 1,
