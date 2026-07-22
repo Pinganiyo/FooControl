@@ -223,6 +223,13 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    private fun saveCachedLibrary() {
+        saveCachedLibrary(_albums.value, _artists.value, _libraryTracks.value)
+        try {
+            prefs.edit().putString("cached_queue", gson.toJson(_queueItems.value)).apply()
+        } catch (e: Exception) { }
+    }
+
     private fun saveCachedLibrary(albums: List<AlbumItem>, artists: List<ArtistItem>, tracks: List<TrackItem>) {
         try {
             prefs.edit()
@@ -232,41 +239,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 .apply()
         } catch (e: Exception) {
             // Ignore serialization exceptions if out of memory
-        }
-    }
-
-    private fun updateApiInstance(baseUrl: String) {
-        try {
-        prefs.edit().putString("adaptive_color_enabled", enabled.toString()).apply()
-    }
-
-    fun setOfflineMode(offline: Boolean) {
-        _isOffline.value = offline
-        prefs.edit().putBoolean("offline_mode", offline).apply()
-        if (!offline) {
-            startPolling()
-            syncLibrary()
-            fetchPlayQueue()
-        } else {
-            pollingJob?.cancel()
-            _isConnected.value = false
-        }
-    }
-
-    fun autoDiscoverServer() {
-        if (_isDiscovering.value) return
-        _isDiscovering.value = true
-        _discoveryStatus.value = "Scanning local networks..."
-        viewModelScope.launch(Dispatchers.IO) {
-            discoveryManager.discoverServer(port = 8880, timeoutMs = 250) { foundUrl ->
-                if (foundUrl != null) {
-                    _discoveryStatus.value = "Found server at $foundUrl"
-                    setServerUrl(foundUrl)
-                } else {
-                    _discoveryStatus.value = "No foobar2000 server found on local network."
-                }
-                _isDiscovering.value = false
-            }
         }
     }
 
@@ -353,6 +325,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     )
                 }
                 _queueItems.value = trackList
+                val activeIdx = _playerState.value.activeItem.index
+                val nextTrk = trackList.find { it.index == activeIdx + 1 } ?: trackList.firstOrNull()
+                _upcomingTrack.value = nextTrk?.copy(isUpcoming = true)
                 saveCachedLibrary()
             }
         } catch (e: Exception) { }
@@ -756,61 +731,4 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private suspend fun fetchPlayQueue() {
-        try {
-            syncPlayQueueInternal()
-            val qRes = api?.getPlayQueue()
-            val qList = qRes?.body()?.playQueue ?: emptyList()
-            if (qList.isNotEmpty()) {
-                val firstQ = qList.first()
-                _upcomingTrack.value = TrackItem(
-                    title = firstQ.title,
-                    artist = firstQ.artist,
-                    album = firstQ.album,
-                    isUpcoming = true
-                )
-            } else {
-                val activeIdx = _playerState.value.activeItem.index
-                val nextTrk = _queueItems.value.find { it.index == activeIdx + 1 }
-                _upcomingTrack.value = nextTrk?.copy(isUpcoming = true)
-            }
-        } catch (e: Exception) { }
-    }
-
-    private suspend fun syncPlayQueueInternal() {
-        try {
-            val fooControlId = getOrCreatePlaylist()
-            val itemsRes = api?.getPlaylistItems(fooControlId, "0:1000", "%title%,%artist%,%album%,%length_seconds%,%tracknumber%,%discnumber%,%path%")
-            val rawItems = itemsRes?.body()?.playlistItems?.items ?: emptyList()
-            val qTracks = rawItems.mapIndexed { idx, item ->
-                val cols = item.columns
-                val title = cols.getOrNull(0) ?: "Track ${idx + 1}"
-                val artist = cols.getOrNull(1) ?: "Unknown Artist"
-                val album = cols.getOrNull(2) ?: "Unknown Album"
-                val duration = cols.getOrNull(3)?.toDoubleOrNull() ?: 0.0
-                val trackNum = cols.getOrNull(4)?.toIntOrNull() ?: (idx + 1)
-                val discNum = cols.getOrNull(5)?.toIntOrNull() ?: 1
-                val path = cols.getOrNull(6) ?: ""
-
-                TrackItem(
-                    id = "$fooControlId-$idx",
-                    index = idx,
-                    title = title,
-                    artist = artist,
-                    album = album,
-                    duration = duration,
-                    trackNum = trackNum,
-                    discNum = discNum,
-                    path = path,
-                    playlistId = fooControlId,
-                    itemIndex = idx,
-                    columns = cols
-                )
-            }
-            _queueItems.value = qTracks
-            try {
-                prefs.edit().putString("cached_queue", gson.toJson(qTracks)).apply()
-            } catch (e: Exception) { }
-        } catch (e: Exception) { }
-    }
 }
