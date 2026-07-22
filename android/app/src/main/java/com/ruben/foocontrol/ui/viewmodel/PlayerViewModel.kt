@@ -507,11 +507,21 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             }.sortedBy { it.name }
             _albums.value = albumList
 
-            val artistGroups = albumList.groupBy { it.artist }
-            val artistList = artistGroups.map { (artistName, groupAlbums) ->
+            val artistMap = mutableMapOf<String, MutableList<AlbumItem>>()
+            for (album in albumList) {
+                val splitNames = album.artist.split(",", "\\", ";")
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                val names = if (splitNames.isNotEmpty()) splitNames else listOf(album.artist.ifEmpty { "Unknown Artist" })
+                for (artistName in names) {
+                    artistMap.getOrPut(artistName) { mutableListOf() }.add(album)
+                }
+            }
+
+            val artistList = artistMap.map { (artistName, groupAlbums) ->
                 val firstAlbum = groupAlbums.first()
                 ArtistItem(
-                    name = artistName.ifEmpty { "Unknown Artist" },
+                    name = artistName,
                     albumCount = groupAlbums.size,
                     trackCount = groupAlbums.sumOf { it.trackCount },
                     playlistId = plId,
