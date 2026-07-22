@@ -14,6 +14,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import retrofit2.Retrofit
@@ -91,6 +92,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _isSyncing = MutableStateFlow(false)
     val isSyncing: StateFlow<Boolean> = _isSyncing.asStateFlow()
+
+    private val _syncStatusMessage = MutableStateFlow("")
+    val syncStatusMessage: StateFlow<String> = _syncStatusMessage.asStateFlow()
 
     private val _language = MutableStateFlow(prefs.getString("language", "en") ?: "en")
     val language: StateFlow<String> = _language.asStateFlow()
