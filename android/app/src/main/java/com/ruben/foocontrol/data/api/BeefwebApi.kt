@@ -61,9 +61,9 @@ interface BeefwebApi {
         @Query("columns") columns: String = "%title%,%artist%,%album%,%date%,%length_seconds%,%tracknumber%,%discnumber%,%path%,%album artist%"
     ): Response<BeefwebPlaylistItemsResponse>
 
-    @POST("api/playlists/{id}/items/play/{index}")
+    @POST("api/player/play/{playlistId}/{index}")
     suspend fun playPlaylistItem(
-        @Path("id") playlistId: String,
+        @Path("playlistId") playlistId: String,
         @Path("index") itemIndex: Int
     ): Response<ResponseBody>
 

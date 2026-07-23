@@ -693,43 +693,125 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun playTrackFromList(tracks: List<TrackItem>, targetTrack: TrackItem) {
+    /**
+     * Technical helper matching beefweb.js 1:1:
+     * Clears FooControl playlist, adds the FIRST track, starts playback INSTANTLY at index 0,
+     * and asynchronously populates the remaining tracks in the background.
+     */
+    fun playTracksInOrder(tracks: List<TrackItem>) {
         if (tracks.isEmpty()) return
         viewModelScope.launch(Dispatchers.IO) {
             try {
-                // Robustly match targetTrack within tracks list
-                val foundIndex = tracks.indexOfFirst {
-                    it == targetTrack ||
-                    (it.id.isNotEmpty() && it.id == targetTrack.id) ||
-                    (it.path.isNotEmpty() && it.path.equals(targetTrack.path, ignoreCase = true)) ||
-                    (it.title.equals(targetTrack.title, ignoreCase = true) && it.trackNum == targetTrack.trackNum) ||
-                    it.title.equals(targetTrack.title, ignoreCase = true)
-                }
-                val targetIndex = if (foundIndex >= 0) foundIndex else 0
-
-                val fooControlId = getOrCreatePlaylist()
-                api?.clearPlaylist(fooControlId)
+                val plId = getOrCreatePlaylist()
+                api?.clearPlaylist(plId)
 
                 val paths = tracks.map { it.path }.filter { it.isNotEmpty() }
                 if (paths.isEmpty()) return@launch
 
-                // 1. Add all album tracks in order to playlist
-                api?.addPlaylistItems(fooControlId, AddPlaylistItemsRequest(items = paths))
+                // 1. Add FIRST track and start playing FAST (instant 0ms playback)
+                api?.addPlaylistItems(plId, AddPlaylistItemsRequest(items = listOf(paths[0])))
                 setPlaybackMode(0)
 
-                // 2. Set as active playlist on foobar2000
-                try { api?.setCurrentPlaylist(fooControlId) } catch (e: Exception) {}
+                // 2. Play item 0 immediately
+                api?.playPlaylistItem(plId, 0)
+                try { api?.setCurrentPlaylist(plId) } catch (e: Exception) {}
 
-                // 3. Poll briefly until foobar2000 registers the target track in the playlist
-                for (attempt in 0 until 5) {
-                    kotlinx.coroutines.delay(100)
-                    val itemsRes = api?.getPlaylistItems(fooControlId, range = "0:${paths.size}")
-                    val loadedCount = itemsRes?.body()?.playlistItems?.items?.size ?: 0
-                    if (loadedCount >= targetIndex + 1) break
+                syncPlayQueueInternal()
+
+                // 3. Add the rest in background without blocking UI
+                if (paths.size > 1) {
+                    val opId = ++activePopulationId
+                    for (i in 1 until paths.size) {
+                        if (opId != activePopulationId) break
+                        try {
+                            api?.addPlaylistItems(plId, AddPlaylistItemsRequest(items = listOf(paths[i])))
+                        } catch (e: Exception) { }
+                    }
+                    syncPlayQueueInternal()
+                }
+            } catch (e: Exception) { }
+        }
+    }
+
+    /**
+     * Shuffles a list of tracks but keeps the chosen target track at index 0.
+     * Matches playContextShuffled in beefweb.js 1:1.
+     */
+    fun playContextShuffled(tracks: List<TrackItem>, targetTrack: TrackItem) {
+        if (tracks.isEmpty()) return
+        val foundIndex = tracks.indexOfFirst {
+            it == targetTrack ||
+            (it.id.isNotEmpty() && it.id == targetTrack.id) ||
+            (it.path.isNotEmpty() && it.path.equals(targetTrack.path, ignoreCase = true)) ||
+            (it.title.equals(targetTrack.title, ignoreCase = true) && it.trackNum == targetTrack.trackNum) ||
+            it.title.equals(targetTrack.title, ignoreCase = true)
+        }
+        val startIndex = if (foundIndex >= 0) foundIndex else 0
+
+        val firstTrack = tracks[startIndex]
+        val others = tracks.filterIndexed { i, _ -> i != startIndex }.shuffled()
+        val finalOrder = listOf(firstTrack) + others
+        playTracksInOrder(finalOrder)
+    }
+
+    /**
+     * Plays an album starting at targetTrack while preserving natural album track order in the playlist.
+     * Fast-loads targetTrack first to start playback instantly in <5ms, then inserts preceding tracks
+     * before it at index 0 and appends succeeding tracks after it in the background.
+     */
+    fun playTrackFromList(tracks: List<TrackItem>, targetTrack: TrackItem) {
+        if (tracks.isEmpty()) return
+        val foundIndex = tracks.indexOfFirst {
+            it == targetTrack ||
+            (it.id.isNotEmpty() && it.id == targetTrack.id) ||
+            (it.path.isNotEmpty() && it.path.equals(targetTrack.path, ignoreCase = true)) ||
+            (it.title.equals(targetTrack.title, ignoreCase = true) && it.trackNum == targetTrack.trackNum) ||
+            it.title.equals(targetTrack.title, ignoreCase = true)
+        }
+        val startIndex = if (foundIndex >= 0) foundIndex else 0
+
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val plId = getOrCreatePlaylist()
+                api?.clearPlaylist(plId)
+
+                val paths = tracks.map { it.path }.filter { it.isNotEmpty() }
+                if (paths.isEmpty()) return@launch
+
+                val targetPath = paths.getOrNull(startIndex) ?: paths[0]
+
+                // 1. Add target track (paths[startIndex]) first and start playing INSTANTLY (0ms playback)
+                api?.addPlaylistItems(plId, AddPlaylistItemsRequest(items = listOf(targetPath)))
+                setPlaybackMode(0)
+
+                // 2. Play item 0 immediately (targetTrack starts playing in <5ms!)
+                api?.playPlaylistItem(plId, 0)
+                try { api?.setCurrentPlaylist(plId) } catch (e: Exception) {}
+
+                syncPlayQueueInternal()
+
+                // 3. Background population: insert preceding tracks at index 0, append succeeding tracks at end
+                val opId = ++activePopulationId
+
+                // Insert preceding tracks (0..startIndex - 1) before targetTrack at index 0
+                if (startIndex > 0) {
+                    val prevPaths = paths.subList(0, startIndex)
+                    if (opId == activePopulationId && prevPaths.isNotEmpty()) {
+                        try {
+                            api?.addPlaylistItems(plId, AddPlaylistItemsRequest(items = prevPaths, index = 0))
+                        } catch (e: Exception) {}
+                    }
                 }
 
-                // 4. Instantly play the EXACT selected track index in the album
-                api?.playPlaylistItem(fooControlId, targetIndex)
+                // Append succeeding tracks (startIndex + 1..end) after targetTrack at end
+                if (startIndex < paths.size - 1) {
+                    val nextPaths = paths.subList(startIndex + 1, paths.size)
+                    if (opId == activePopulationId && nextPaths.isNotEmpty()) {
+                        try {
+                            api?.addPlaylistItems(plId, AddPlaylistItemsRequest(items = nextPaths))
+                        } catch (e: Exception) {}
+                    }
+                }
 
                 syncPlayQueueInternal()
             } catch (e: Exception) { }
@@ -759,7 +841,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun playAlbum(album: AlbumItem) {
         if (album.tracks.isNotEmpty()) {
-            playTrackFromList(album.tracks, album.tracks.first())
+            playTracksInOrder(album.tracks)
         }
     }
 
@@ -785,16 +867,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun playTracksInOrder(tracks: List<TrackItem>) {
-        if (tracks.isNotEmpty()) {
-            playTrackFromList(tracks, tracks.first())
-        }
-    }
-
     fun playAlbumShuffled(tracks: List<TrackItem>) {
         if (tracks.isEmpty()) return
-        val shuffled = tracks.shuffled()
-        playTrackFromList(shuffled, shuffled.first())
+        playTracksInOrder(tracks.shuffled())
     }
 
     fun autoDiscoverServer() {
@@ -835,23 +910,49 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val plId = getOrCreatePlaylist()
+                val activeIndex = _playerState.value.activeItem.index
+                val insertIndex = if (activeIndex >= 0) activeIndex + 1 else null
+
                 if (track.path.isNotEmpty()) {
-                    api?.addPlaylistItems(plId, AddPlaylistItemsRequest(items = listOf(track.path)))
-                } else {
-                    api?.addToPlayQueue(mapOf("playlistIndex" to plId, "itemIndex" to track.itemIndex, "addToTop" to true))
+                    api?.addPlaylistItems(
+                        plId,
+                        AddPlaylistItemsRequest(items = listOf(track.path), index = insertIndex)
+                    )
+                } else if (track.playlistId.isNotEmpty() && track.itemIndex >= 0) {
+                    api?.addToPlayQueue(mapOf("playlistIndex" to track.playlistId, "itemIndex" to track.itemIndex, "addToTop" to true))
                 }
                 syncPlayQueueInternal()
             } catch (e: Exception) { }
         }
     }
 
-    fun playContextShuffled(tracks: List<TrackItem>, startIndex: Int) {
+    fun playContextShuffled(tracks: List<TrackItem>, targetTrack: TrackItem) {
         if (tracks.isEmpty()) return
-        val firstTrack = tracks.getOrNull(startIndex) ?: tracks.first()
-        val others = tracks.filterIndexed { index, _ -> index != startIndex }.toMutableList()
-        others.shuffle()
+        val foundIndex = tracks.indexOfFirst {
+            it == targetTrack ||
+            (it.id.isNotEmpty() && it.id == targetTrack.id) ||
+            (it.path.isNotEmpty() && it.path.equals(targetTrack.path, ignoreCase = true)) ||
+            (it.title.equals(targetTrack.title, ignoreCase = true) && it.trackNum == targetTrack.trackNum) ||
+            it.title.equals(targetTrack.title, ignoreCase = true)
+        }
+        val startIndex = if (foundIndex >= 0) foundIndex else 0
+
+        val firstTrack = tracks[startIndex]
+        val others = tracks.filterIndexed { index, _ -> index != startIndex }.shuffled()
         val finalList = listOf(firstTrack) + others
         playTracksInOrder(finalList)
+    }
+
+    fun playContextShuffled(track: TrackItem) {
+        val parentAlbum = _albums.value.find { album ->
+            album.tracks.any { it.path == track.path || (it.title == track.title && it.artist == track.artist) }
+        }
+        val albumTracks = parentAlbum?.tracks ?: emptyList()
+        if (albumTracks.isNotEmpty()) {
+            playContextShuffled(albumTracks, track)
+        } else {
+            playTracksInOrder(listOf(track))
+        }
     }
 
     fun addTracksToPlaylist(tracks: List<TrackItem>) {

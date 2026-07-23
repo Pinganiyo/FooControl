@@ -340,7 +340,7 @@ fun FolderBrowserScreen(
             onDismiss = { selectedTrackForMenu = null },
             onPlayNext = { viewModel.queueNext(it) },
             onAddToQueue = { viewModel.addToQueue(it) },
-            onPlayShuffled = { viewModel.playTracksInOrder(listOf(it)) },
+            onPlayShuffled = { viewModel.playContextShuffled(it) },
             onAddToPlaylist = { viewModel.addTracksToPlaylist(listOf(it)) }
         )
     }
