@@ -21,6 +21,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -35,14 +36,39 @@ fun SearchScreen(
     viewModel: PlayerViewModel,
     modifier: Modifier = Modifier
 ) {
-    var searchQuery by remember { mutableStateOf("") }
-    var selectedTrackForMenu by remember { mutableStateOf<TrackItem?>(null) }
     val albums by viewModel.albums.collectAsState()
     val serverUrl by viewModel.serverUrl.collectAsState()
 
     val allTracks = remember(albums) {
         albums.flatMap { it.tracks }
     }
+
+    SearchScreenContent(
+        allTracks = allTracks,
+        serverUrl = serverUrl,
+        onTrackClick = { viewModel.playTrack(it) },
+        onPlayNext = { viewModel.queueNext(it) },
+        onAddToQueue = { viewModel.addToQueue(it) },
+        onPlayShuffled = { viewModel.playTracksInOrder(listOf(it)) },
+        onAddToPlaylist = { viewModel.addTracksToPlaylist(listOf(it)) },
+        modifier = modifier
+    )
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun SearchScreenContent(
+    allTracks: List<TrackItem> = emptyList(),
+    serverUrl: String = "",
+    onTrackClick: (TrackItem) -> Unit = {},
+    onPlayNext: (TrackItem) -> Unit = {},
+    onAddToQueue: (TrackItem) -> Unit = {},
+    onPlayShuffled: (TrackItem) -> Unit = {},
+    onAddToPlaylist: (TrackItem) -> Unit = {},
+    modifier: Modifier = Modifier
+) {
+    var searchQuery by remember { mutableStateOf("") }
+    var selectedTrackForMenu by remember { mutableStateOf<TrackItem?>(null) }
 
     val results = remember(searchQuery, allTracks) {
         if (searchQuery.isBlank()) {
@@ -62,7 +88,7 @@ fun SearchScreen(
             .fillMaxSize()
             .padding(horizontal = 16.dp, vertical = 12.dp)
     ) {
-        // Search Header Field (.search-header .search-bar-wrapper)
+        // Search Header Field
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -105,14 +131,14 @@ fun SearchScreen(
 
         Spacer(modifier = Modifier.height(16.dp))
 
-        // Search Results (.search-results)
+        // Search Results
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
         ) {
             if (searchQuery.isBlank()) {
-                // Empty Placeholder (.search-placeholder)
+                // Empty Placeholder
                 Column(
                     modifier = Modifier.fillMaxSize(),
                     verticalArrangement = Arrangement.Center,
@@ -133,7 +159,7 @@ fun SearchScreen(
                     )
                 }
             } else if (results.isEmpty()) {
-                // No Matches (.no-results)
+                // No Matches
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(
                         text = "No matches found for \"$searchQuery\"",
@@ -148,7 +174,7 @@ fun SearchScreen(
                 ) {
                     items(results) { track ->
                         val artworkUrl = if (track.itemIndex >= 0 && track.playlistId.isNotEmpty()) {
-                            "$serverUrl/api/artwork/${track.playlistId}/${track.itemIndex}?width=150"
+                            "$serverUrl/api/artwork/${track.playlistId}/${track.itemIndex}?maxWidth=540&maxHeight=540"
                         } else null
 
                         Row(
@@ -157,7 +183,7 @@ fun SearchScreen(
                                 .clip(RoundedCornerShape(14.dp))
                                 .background(GlassCard)
                                 .combinedClickable(
-                                    onClick = { viewModel.playTrack(track) },
+                                    onClick = { onTrackClick(track) },
                                     onLongClick = { selectedTrackForMenu = track }
                                 )
                                 .padding(10.dp),
@@ -170,16 +196,12 @@ fun SearchScreen(
                                     .background(Color(0x22FFFFFF)),
                                 contentAlignment = Alignment.Center
                             ) {
-                                if (artworkUrl != null) {
-                                    AsyncImage(
-                                        model = artworkUrl,
-                                        contentDescription = track.title,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                } else {
-                                    Icon(Icons.Filled.MusicNote, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                }
+                                com.ruben.foocontrol.ui.components.SmartArtworkImage(
+                                    artworkUrl = artworkUrl,
+                                    contentDescription = track.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
                             }
                             Spacer(modifier = Modifier.width(14.dp))
                             Column(modifier = Modifier.weight(1f)) {
@@ -213,10 +235,33 @@ fun SearchScreen(
             track = trk,
             isAlbum = false,
             onDismiss = { selectedTrackForMenu = null },
-            onPlayNext = { viewModel.queueNext(it) },
-            onAddToQueue = { viewModel.addToQueue(it) },
-            onPlayShuffled = { viewModel.playTracksInOrder(listOf(it)) },
-            onAddToPlaylist = { viewModel.addTracksToPlaylist(listOf(it)) }
+            onPlayNext = { onPlayNext(it) },
+            onAddToQueue = { onAddToQueue(it) },
+            onPlayShuffled = { onPlayShuffled(it) },
+            onAddToPlaylist = { onAddToPlaylist(it) }
         )
+    }
+}
+
+// ============================================================================
+// Android Studio Previews for Real-time Visualization & Hand-Personalization
+// ============================================================================
+
+@Preview(name = "Search Screen Preview", showBackground = true, backgroundColor = 0xFF0A0A0C)
+@Composable
+fun SearchScreenPreview() {
+    FooControlTheme {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(BgDark)
+        ) {
+            SearchScreenContent(
+                allTracks = listOf(
+                    TrackItem(title = "Starboy", artist = "The Weeknd", album = "Starboy"),
+                    TrackItem(title = "One More Time", artist = "Daft Punk", album = "Discovery")
+                )
+            )
+        }
     }
 }

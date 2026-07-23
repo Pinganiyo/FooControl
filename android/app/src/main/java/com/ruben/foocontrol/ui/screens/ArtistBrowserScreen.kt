@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -33,13 +34,35 @@ fun ArtistBrowserScreen(
     onOpenArtist: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var searchQuery by remember { mutableStateOf("") }
-    var sortBy by remember { mutableStateOf("tracks") } // tracks or name
-    var sortDropdownExpanded by remember { mutableStateOf(false) }
-
+    val sortBy by viewModel.artistSortBy.collectAsState()
     val serverUrl by viewModel.serverUrl.collectAsState()
     val artists by viewModel.artists.collectAsState()
     val isSyncing by viewModel.isSyncing.collectAsState()
+
+    ArtistBrowserScreenContent(
+        artists = artists,
+        serverUrl = serverUrl,
+        isSyncing = isSyncing,
+        sortBy = sortBy,
+        onSortChange = { newSort -> viewModel.setArtistSortBy(newSort) },
+        onOpenArtist = onOpenArtist,
+        modifier = modifier
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ArtistBrowserScreenContent(
+    artists: List<ArtistItem> = emptyList(),
+    serverUrl: String = "",
+    isSyncing: Boolean = false,
+    sortBy: String = "tracks",
+    onSortChange: (String) -> Unit = {},
+    onOpenArtist: (String) -> Unit = {},
+    modifier: Modifier = Modifier
+) {
+    var searchQuery by remember { mutableStateOf("") }
+    var sortDropdownExpanded by remember { mutableStateOf(false) }
 
     val filteredAndSortedArtists = remember(artists, searchQuery, sortBy) {
         val filtered = if (searchQuery.isNotBlank()) {
@@ -75,7 +98,7 @@ fun ArtistBrowserScreen(
             return@Column
         }
 
-        // Filter Bar (.filter-bar)
+        // Filter Bar
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -136,17 +159,17 @@ fun ArtistBrowserScreen(
                 ) {
                     DropdownMenuItem(
                         text = { Text("Tracks Count", color = TextPrimary) },
-                        onClick = { sortBy = "tracks"; sortDropdownExpanded = false }
+                        onClick = { onSortChange("tracks"); sortDropdownExpanded = false }
                     )
                     DropdownMenuItem(
                         text = { Text("Name", color = TextPrimary) },
-                        onClick = { sortBy = "name"; sortDropdownExpanded = false }
+                        onClick = { onSortChange("name"); sortDropdownExpanded = false }
                     )
                 }
             }
         }
 
-        // Artist Count Label (.artist-count-label)
+        // Artist Count Label
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -175,7 +198,6 @@ fun ArtistBrowserScreen(
                 )
             }
         } else {
-            // Artist Grid (.album-grid.artist-grid)
             LazyVerticalGrid(
                 columns = GridCells.Fixed(2),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -183,55 +205,105 @@ fun ArtistBrowserScreen(
                 modifier = Modifier.fillMaxSize()
             ) {
                 items(filteredAndSortedArtists) { artist ->
-                    val artworkUrl = if (artist.itemIndex >= 0 && artist.playlistId.isNotEmpty()) {
-                        "$serverUrl/api/artwork/${artist.playlistId}/${artist.itemIndex}?width=300"
-                    } else {
-                        "$serverUrl/api/artwork/current?maxWidth=300&maxHeight=300"
-                    }
-
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(GlassCard)
-                            .clickable { onOpenArtist(artist.name) }
-                            .padding(10.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .aspectRatio(1.0f)
-                                .clip(CircleShape)
-                                .background(Color(0x22FFFFFF)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            AsyncImage(
-                                model = artworkUrl,
-                                contentDescription = artist.name,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Text(
-                            text = artist.name.ifEmpty { "Unknown Artist" },
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = TextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = "${artist.trackCount} ${if (artist.trackCount == 1) "track" else "tracks"}",
-                            fontSize = 11.sp,
-                            color = TextSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                    ArtistCard(
+                        artist = artist,
+                        serverUrl = serverUrl,
+                        onClick = { onOpenArtist(artist.name) }
+                    )
                 }
             }
+        }
+    }
+}
+
+@Composable
+fun ArtistCard(
+    artist: ArtistItem,
+    serverUrl: String = "",
+    onClick: () -> Unit = {}
+) {
+    val artworkUrl = if (artist.itemIndex >= 0 && artist.playlistId.isNotEmpty()) {
+        "$serverUrl/api/artwork/${artist.playlistId}/${artist.itemIndex}?maxWidth=800&maxHeight=800"
+    } else {
+        "$serverUrl/api/artwork/current?maxWidth=800&maxHeight=800"
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(GlassCard)
+            .clickable(onClick = onClick)
+            .padding(10.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(1.0f)
+                .clip(CircleShape)
+                .background(Color(0x22FFFFFF)),
+            contentAlignment = Alignment.Center
+        ) {
+            com.ruben.foocontrol.ui.components.SmartArtworkImage(
+                artworkUrl = artworkUrl,
+                contentDescription = artist.name,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+        Text(
+            text = artist.name.ifEmpty { "Unknown Artist" },
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Bold,
+            color = TextPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = "${artist.trackCount} ${if (artist.trackCount == 1) "track" else "tracks"}",
+            fontSize = 11.sp,
+            color = TextSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+// ============================================================================
+// Android Studio Previews for Real-time Visualization & Hand-Personalization
+// ============================================================================
+
+@Preview(name = "Artist Card Preview", showBackground = true, backgroundColor = 0xFF0A0A0C)
+@Composable
+fun ArtistCardPreview() {
+    FooControlTheme {
+        Box(modifier = Modifier.width(180.dp).padding(16.dp)) {
+            ArtistCard(
+                artist = ArtistItem(name = "The Weeknd", trackCount = 42)
+            )
+        }
+    }
+}
+
+@Preview(name = "Artist Browser Preview", showBackground = true, backgroundColor = 0xFF0A0A0C)
+@Composable
+fun ArtistBrowserScreenPreview() {
+    FooControlTheme {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(BgDark)
+        ) {
+            ArtistBrowserScreenContent(
+                artists = listOf(
+                    ArtistItem(name = "The Weeknd", trackCount = 42),
+                    ArtistItem(name = "Daft Punk", trackCount = 28),
+                    ArtistItem(name = "Kendrick Lamar", trackCount = 35),
+                    ArtistItem(name = "Drake", trackCount = 50)
+                )
+            )
         }
     }
 }

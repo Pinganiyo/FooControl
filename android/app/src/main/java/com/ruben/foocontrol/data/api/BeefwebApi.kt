@@ -42,6 +42,9 @@ interface BeefwebApi {
     @POST("api/playlists/add")
     suspend fun createPlaylist(@Body body: Map<String, String>): Response<PlaylistItem>
 
+    @POST("api/playlists/current/{id}")
+    suspend fun setCurrentPlaylist(@Path("id") playlistId: String): Response<ResponseBody>
+
     @POST("api/playlists/{id}/clear")
     suspend fun clearPlaylist(@Path("id") playlistId: String): Response<ResponseBody>
 
@@ -55,7 +58,7 @@ interface BeefwebApi {
     suspend fun getPlaylistItems(
         @Path("id") playlistId: String,
         @Path("range") range: String = "0:5000",
-        @Query("columns") columns: String = "%title%,%artist%,%album%,%date%,%length_seconds%,%tracknumber%,%discnumber%,%path%"
+        @Query("columns") columns: String = "%title%,%artist%,%album%,%date%,%length_seconds%,%tracknumber%,%discnumber%,%path%,%album artist%"
     ): Response<BeefwebPlaylistItemsResponse>
 
     @POST("api/playlists/{id}/items/play/{index}")

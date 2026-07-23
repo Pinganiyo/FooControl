@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -46,14 +47,24 @@ fun ExplorerScreen(
     onNavigate: (ScreenState) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var activeTab by remember { mutableStateOf(ExplorerTab.Menu) }
+    val savedTabName by viewModel.explorerActiveTab.collectAsState()
+    var activeTab by remember(savedTabName) {
+        mutableStateOf(
+            try { ExplorerTab.valueOf(savedTabName) } catch (e: Exception) { ExplorerTab.Menu }
+        )
+    }
+    fun updateActiveTab(tab: ExplorerTab) {
+        activeTab = tab
+        viewModel.setExplorerActiveTab(tab.name)
+    }
+
     val albums by viewModel.albums.collectAsState()
     val serverUrl by viewModel.serverUrl.collectAsState()
     val isSyncing by viewModel.isSyncing.collectAsState()
 
-    var gridCols by remember { mutableStateOf(2) }
-    var sortBy by remember { mutableStateOf("name") } // name, year, artist, tracks
-    var typeFilter by remember { mutableStateOf("all") } // all, albums, singles
+    val gridCols by viewModel.albumGridCols.collectAsState()
+    val sortBy by viewModel.albumSortBy.collectAsState()
+    val typeFilter by viewModel.albumTypeFilter.collectAsState()
 
     var sortDropdownExpanded by remember { mutableStateOf(false) }
     var typeDropdownExpanded by remember { mutableStateOf(false) }
@@ -93,7 +104,7 @@ fun ExplorerScreen(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (activeTab != ExplorerTab.Menu) {
-                    IconButton(onClick = { activeTab = ExplorerTab.Menu }) {
+                    IconButton(onClick = { updateActiveTab(ExplorerTab.Menu) }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = TextPrimary)
                     }
                 }
@@ -139,7 +150,7 @@ fun ExplorerScreen(
                 if (activeTab == ExplorerTab.Albums) {
                     // Layout Grid Toggle
                     IconButton(
-                        onClick = { gridCols = if (gridCols == 2) 3 else if (gridCols == 3) 4 else 2 },
+                        onClick = { viewModel.setAlbumGridCols(if (gridCols == 2) 3 else if (gridCols == 3) 4 else 2) },
                         modifier = Modifier
                             .size(36.dp)
                             .clip(RoundedCornerShape(10.dp))
@@ -188,10 +199,10 @@ fun ExplorerScreen(
                             onDismissRequest = { sortDropdownExpanded = false },
                             modifier = Modifier.background(BgDark)
                         ) {
-                            DropdownMenuItem(text = { Text("Name", color = TextPrimary) }, onClick = { sortBy = "name"; sortDropdownExpanded = false })
-                            DropdownMenuItem(text = { Text("Year", color = TextPrimary) }, onClick = { sortBy = "year"; sortDropdownExpanded = false })
-                            DropdownMenuItem(text = { Text("Artist", color = TextPrimary) }, onClick = { sortBy = "artist"; sortDropdownExpanded = false })
-                            DropdownMenuItem(text = { Text("Tracks", color = TextPrimary) }, onClick = { sortBy = "tracks"; sortDropdownExpanded = false })
+                            DropdownMenuItem(text = { Text("Name", color = TextPrimary) }, onClick = { viewModel.setAlbumSortBy("name"); sortDropdownExpanded = false })
+                            DropdownMenuItem(text = { Text("Year", color = TextPrimary) }, onClick = { viewModel.setAlbumSortBy("year"); sortDropdownExpanded = false })
+                            DropdownMenuItem(text = { Text("Artist", color = TextPrimary) }, onClick = { viewModel.setAlbumSortBy("artist"); sortDropdownExpanded = false })
+                            DropdownMenuItem(text = { Text("Tracks", color = TextPrimary) }, onClick = { viewModel.setAlbumSortBy("tracks"); sortDropdownExpanded = false })
                         }
                     }
 
@@ -218,9 +229,9 @@ fun ExplorerScreen(
                             onDismissRequest = { typeDropdownExpanded = false },
                             modifier = Modifier.background(BgDark)
                         ) {
-                            DropdownMenuItem(text = { Text("All", color = TextPrimary) }, onClick = { typeFilter = "all"; typeDropdownExpanded = false })
-                            DropdownMenuItem(text = { Text("Albums (2+ tracks)", color = TextPrimary) }, onClick = { typeFilter = "albums"; typeDropdownExpanded = false })
-                            DropdownMenuItem(text = { Text("Singles/EPs (<2)", color = TextPrimary) }, onClick = { typeFilter = "singles"; typeDropdownExpanded = false })
+                            DropdownMenuItem(text = { Text("All", color = TextPrimary) }, onClick = { viewModel.setAlbumTypeFilter("all"); typeDropdownExpanded = false })
+                            DropdownMenuItem(text = { Text("Albums (2+ tracks)", color = TextPrimary) }, onClick = { viewModel.setAlbumTypeFilter("albums"); typeDropdownExpanded = false })
+                            DropdownMenuItem(text = { Text("Singles/EPs (<2)", color = TextPrimary) }, onClick = { viewModel.setAlbumTypeFilter("singles"); typeDropdownExpanded = false })
                         }
                     }
                 }
@@ -246,7 +257,7 @@ fun ExplorerScreen(
                         icon = Icons.Filled.Person,
                         glowColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f),
                         iconColor = MaterialTheme.colorScheme.primary,
-                        onClick = { activeTab = ExplorerTab.Artists }
+                        onClick = { updateActiveTab(ExplorerTab.Artists) }
                     )
                     ExplorerMenuCard(
                         title = "All Albums",
@@ -254,7 +265,7 @@ fun ExplorerScreen(
                         icon = Icons.Filled.Album,
                         glowColor = Color(0x258B5CF6),
                         iconColor = Color(0xFFA78BFA),
-                        onClick = { activeTab = ExplorerTab.Albums }
+                        onClick = { updateActiveTab(ExplorerTab.Albums) }
                     )
                     ExplorerMenuCard(
                         title = "Folders",
@@ -262,7 +273,7 @@ fun ExplorerScreen(
                         icon = Icons.Filled.Folder,
                         glowColor = Color(0x2510B981),
                         iconColor = Color(0xFF34D399),
-                        onClick = { activeTab = ExplorerTab.Folders }
+                        onClick = { updateActiveTab(ExplorerTab.Folders) }
                     )
                     ExplorerMenuCard(
                         title = "Sync Library",
@@ -391,9 +402,9 @@ private fun AlbumGridCard(
     onClick: () -> Unit
 ) {
     val artworkUrl = if (album.itemIndex >= 0 && album.playlistId.isNotEmpty()) {
-        "$serverUrl/api/artwork/${album.playlistId}/${album.itemIndex}?width=300"
+        "$serverUrl/api/artwork/${album.playlistId}/${album.itemIndex}?maxWidth=800&maxHeight=800"
     } else {
-        "$serverUrl/api/artwork/current?maxWidth=300&maxHeight=300"
+        "$serverUrl/api/artwork/current?maxWidth=800&maxHeight=800"
     }
 
     Column(
@@ -412,8 +423,8 @@ private fun AlbumGridCard(
                 .background(Color(0x22FFFFFF)),
             contentAlignment = Alignment.Center
         ) {
-            AsyncImage(
-                model = artworkUrl,
+            com.ruben.foocontrol.ui.components.SmartArtworkImage(
+                artworkUrl = artworkUrl,
                 contentDescription = album.name,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
@@ -435,6 +446,41 @@ private fun AlbumGridCard(
                 color = TextSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+// ============================================================================
+// Android Studio Previews for Real-time Visualization & Hand-Personalization
+// ============================================================================
+
+@Preview(name = "Explorer Menu Card Preview", showBackground = true, backgroundColor = 0xFF0A0A0C)
+@Composable
+fun ExplorerMenuCardPreview() {
+    FooControlTheme {
+        Box(modifier = Modifier.padding(16.dp)) {
+            ExplorerMenuCard(
+                title = "All Albums",
+                subtitle = "18 Collections",
+                icon = Icons.Filled.Album,
+                glowColor = Color(0x258B5CF6),
+                iconColor = Color(0xFFA78BFA),
+                onClick = {}
+            )
+        }
+    }
+}
+
+@Preview(name = "Album Grid Card Preview", showBackground = true, backgroundColor = 0xFF0A0A0C)
+@Composable
+fun AlbumGridCardPreview() {
+    FooControlTheme {
+        Box(modifier = Modifier.width(180.dp).padding(16.dp)) {
+            AlbumGridCard(
+                album = AlbumItem(name = "Starboy", artist = "The Weeknd", trackCount = 18),
+                serverUrl = "",
+                onClick = {}
             )
         }
     }

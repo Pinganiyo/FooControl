@@ -23,6 +23,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ruben.foocontrol.ui.theme.*
@@ -132,6 +133,17 @@ private fun NavItem(
             fontWeight = FontWeight.SemiBold,
             color = color,
             letterSpacing = 0.5.sp
+        )
+    }
+}
+
+@Preview(name = "Bottom Nav Preview", showBackground = true, backgroundColor = 0xFF0A0A0C)
+@Composable
+fun BottomNavPreview() {
+    FooControlTheme {
+        BottomNav(
+            currentScreen = ScreenState.Player,
+            onNavigate = {}
         )
     }
 }

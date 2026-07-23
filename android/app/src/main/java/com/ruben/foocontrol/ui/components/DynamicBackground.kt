@@ -10,8 +10,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.tooling.preview.Preview
+import com.ruben.foocontrol.ui.theme.AccentBlue
 import com.ruben.foocontrol.ui.theme.BgDark
 import com.ruben.foocontrol.ui.theme.BgGradientStart
+import com.ruben.foocontrol.ui.theme.FooControlTheme
 
 @Composable
 fun DynamicBackground(
@@ -22,7 +25,7 @@ fun DynamicBackground(
     val targetColor = dominantColor ?: BgGradientStart
     val animatedColor by animateColorAsState(
         targetValue = targetColor,
-        animationSpec = tween(durationMillis = 1200),
+        animationSpec = tween(durationMillis = 800),
         label = "BgColorAnimation"
     )
 
@@ -38,14 +41,23 @@ fun DynamicBackground(
                 .background(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            animatedColor.copy(alpha = 0.25f),
-                            BgDark.copy(alpha = 0.85f),
-                            BgDark
+                            animatedColor.copy(alpha = 0.5f),
+                            BgDark.copy(alpha = 0.85f)
                         )
                     )
                 )
         )
 
         content()
+    }
+}
+
+@Preview(name = "Dynamic Background Preview", showBackground = true)
+@Composable
+fun DynamicBackgroundPreview() {
+    FooControlTheme {
+        DynamicBackground(dominantColor = AccentBlue) {
+            Box(modifier = Modifier.fillMaxSize())
+        }
     }
 }

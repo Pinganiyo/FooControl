@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -342,5 +343,29 @@ fun FolderBrowserScreen(
             onPlayShuffled = { viewModel.playTracksInOrder(listOf(it)) },
             onAddToPlaylist = { viewModel.addTracksToPlaylist(listOf(it)) }
         )
+    }
+}
+
+@Preview(name = "Folder Item Preview", showBackground = true, backgroundColor = 0xFF0A0A0C)
+@Composable
+fun FolderItemPreview() {
+    FooControlTheme {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(Color(0x14FFFFFF))
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(Icons.Filled.Folder, contentDescription = null, tint = Color(0xFFA78BFA), modifier = Modifier.size(24.dp))
+            Spacer(modifier = Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(text = "Daft Punk - Discovery", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
+                Text(text = "Folder", fontSize = 11.sp, color = TextSecondary)
+            }
+            Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(20.dp))
+        }
     }
 }

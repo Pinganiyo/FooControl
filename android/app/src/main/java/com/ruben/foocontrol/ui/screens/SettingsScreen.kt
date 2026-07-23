@@ -18,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ruben.foocontrol.ui.theme.*
@@ -27,7 +28,6 @@ import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.roundToInt
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     viewModel: PlayerViewModel,
@@ -41,11 +41,60 @@ fun SettingsScreen(
     val playerState by viewModel.playerState.collectAsState()
     val syncStatusMessage by viewModel.syncStatusMessage.collectAsState()
 
-    var urlInput by remember(serverUrl) { mutableStateOf(serverUrl) }
     val adaptiveColorEnabled by viewModel.adaptiveColorEnabled.collectAsState()
     val artworkQuality by viewModel.artworkQuality.collectAsState()
-    var qualityDropdownExpanded by remember { mutableStateOf(false) }
     val language by viewModel.language.collectAsState()
+
+    SettingsScreenContent(
+        serverUrl = serverUrl,
+        isOffline = isOffline,
+        isConnected = isConnected,
+        isDiscovering = isDiscovering,
+        discoveryStatus = discoveryStatus,
+        volumeDb = playerState.volume.value,
+        syncStatusMessage = syncStatusMessage,
+        adaptiveColorEnabled = adaptiveColorEnabled,
+        artworkQuality = artworkQuality,
+        language = language,
+        onServerUrlChange = { viewModel.setServerUrl(it) },
+        onOfflineToggle = { viewModel.setOfflineMode(it) },
+        onAdaptiveColorToggle = { viewModel.setAdaptiveColorEnabled(it) },
+        onArtworkQualityChange = { viewModel.setArtworkQuality(it) },
+        onLanguageChange = { viewModel.setLanguage(it) },
+        onVolumeChange = { viewModel.setVolume(it) },
+        onSyncLibrary = { viewModel.syncLibrary() },
+        onDiscoverServers = { viewModel.autoDiscoverServer() },
+        onDeepSyncLibrary = { paths, callback -> viewModel.deepSyncLibrary(paths, callback) },
+        modifier = modifier
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SettingsScreenContent(
+    serverUrl: String = "http://192.168.1.50:8880",
+    isOffline: Boolean = false,
+    isConnected: Boolean = true,
+    isDiscovering: Boolean = false,
+    discoveryStatus: String = "",
+    volumeDb: Double = 0.0,
+    syncStatusMessage: String = "",
+    adaptiveColorEnabled: Boolean = true,
+    artworkQuality: String = "800",
+    language: String = "en",
+    onServerUrlChange: (String) -> Unit = {},
+    onOfflineToggle: (Boolean) -> Unit = {},
+    onAdaptiveColorToggle: (Boolean) -> Unit = {},
+    onArtworkQualityChange: (String) -> Unit = {},
+    onLanguageChange: (String) -> Unit = {},
+    onVolumeChange: (Double) -> Unit = {},
+    onSyncLibrary: () -> Unit = {},
+    onDiscoverServers: () -> Unit = {},
+    onDeepSyncLibrary: (List<String>, (String) -> Unit) -> Unit = { _, _ -> },
+    modifier: Modifier = Modifier
+) {
+    var urlInput by remember(serverUrl) { mutableStateOf(serverUrl) }
+    var qualityDropdownExpanded by remember { mutableStateOf(false) }
     var langDropdownExpanded by remember { mutableStateOf(false) }
 
     var isResyncing by remember { mutableStateOf(false) }
@@ -86,7 +135,7 @@ fun SettingsScreen(
                     onClick = {
                         val paths = deepSyncPathsInput.split("\n").map { it.trim() }.filter { it.isNotEmpty() }
                         isResyncing = true
-                        viewModel.deepSyncLibrary(paths) { msg ->
+                        onDeepSyncLibrary(paths) { msg ->
                             resyncMessage = msg
                         }
                         showDeepSyncDialog = false
@@ -104,15 +153,13 @@ fun SettingsScreen(
         )
     }
 
-    // Volume percentage from curve: dB = -60 * (1 - pct/100)^4
-    val volumeDb = playerState.volume.value
+    // Volume percentage calculation
     val volumePercentage = remember(volumeDb) {
         val normalized = max(0.0, -(volumeDb)) / 60.0
         val pct = 100.0 * (1.0 - min(1.0, normalized.pow(0.25)))
         pct.roundToInt().coerceIn(0, 100)
     }
     var sliderValue by remember(volumePercentage) { mutableStateOf(volumePercentage.toFloat()) }
-
     val scrollState = rememberScrollState()
 
     Column(
@@ -122,7 +169,7 @@ fun SettingsScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Section 1: Customization (.settings-section)
+        // Section 1: Customization
         SettingsSectionCard(title = "Customization") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -135,13 +182,13 @@ fun SettingsScreen(
                 }
                 Switch(
                     checked = adaptiveColorEnabled,
-                    onCheckedChange = { viewModel.setAdaptiveColorEnabled(it) },
+                    onCheckedChange = onAdaptiveColorToggle,
                     colors = SwitchDefaults.colors(checkedThumbColor = MaterialTheme.colorScheme.primary, checkedTrackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.3f))
                 )
             }
         }
 
-        // Section 2: Playback Control (.settings-section)
+        // Section 2: Playback Control
         SettingsSectionCard(title = "Playback Control") {
             Column {
                 Row(
@@ -163,7 +210,7 @@ fun SettingsScreen(
                     onValueChangeFinished = {
                         val pct = sliderValue / 100.0
                         val newDb = if (pct <= 0.0) -100.0 else -60.0 * (1.0 - pct).pow(4.0)
-                        viewModel.setVolume(newDb)
+                        onVolumeChange(newDb)
                     },
                     valueRange = 0f..100f,
                     colors = SliderDefaults.colors(thumbColor = MaterialTheme.colorScheme.primary, activeTrackColor = MaterialTheme.colorScheme.primary)
@@ -172,7 +219,7 @@ fun SettingsScreen(
             }
         }
 
-        // Section 3: Storage Quality (.settings-section)
+        // Section 3: Storage & Cache
         SettingsSectionCard(title = "Storage & Cache") {
             Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Row(
@@ -197,156 +244,70 @@ fun SettingsScreen(
                             listOf("540", "800", "1080", "1200", "max").forEach { q ->
                                 DropdownMenuItem(
                                     text = { Text(if (q == "max") "Original (Max)" else "${q}px Resolution", color = TextPrimary) },
-                                    onClick = { viewModel.setArtworkQuality(q); qualityDropdownExpanded = false }
+                                    onClick = { onArtworkQualityChange(q); qualityDropdownExpanded = false }
                                 )
                             }
                         }
                     }
                 }
-
-                HorizontalDivider(color = GlassBorder)
-
-                OutlinedButton(
-                    onClick = {
-                        isResyncing = true
-                        resyncMessage = "Clearing old cache & pre-caching album covers..."
-                        viewModel.syncLibrary()
-                    },
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Filled.CloudDownload, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Pre-cache All Artwork", color = TextPrimary, fontWeight = FontWeight.SemiBold)
-                }
-
-                HorizontalDivider(color = GlassBorder)
-
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    OutlinedButton(
-                        onClick = { showDeepSyncDialog = true },
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFF87171)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(Icons.Filled.Refresh, contentDescription = null, tint = Color(0xFFF87171), modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Deep Sync Complete Collection", color = Color(0xFFF87171), fontWeight = FontWeight.SemiBold)
-                    }
-                    Text(
-                        "Deletes all songs in FooControl_Collections and searches through the whole server collection to re-populate from scratch.",
-                        fontSize = 11.sp,
-                        color = TextMuted,
-                        lineHeight = 14.sp
-                    )
-                }
-
-                if (syncStatusMessage.isNotEmpty() || resyncMessage.isNotEmpty()) {
-                    Text(
-                        text = if (syncStatusMessage.isNotEmpty()) syncStatusMessage else resyncMessage,
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
             }
         }
 
-        // Section 4: Regional (.settings-section)
-        SettingsSectionCard(title = "Regional & Language") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column {
-                    Text("Display Language", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
-                    Text("Choose UI translation", fontSize = 12.sp, color = TextSecondary)
-                }
-                Box {
-                    FilterChip(
-                        selected = false,
-                        onClick = { langDropdownExpanded = true },
-                        label = { Text(if (language == "en") "English (US)" else "Español", color = TextPrimary, fontSize = 13.sp) },
-                        colors = FilterChipDefaults.filterChipColors(containerColor = Color(0x14FFFFFF))
-                    )
-                    DropdownMenu(
-                        expanded = langDropdownExpanded,
-                        onDismissRequest = { langDropdownExpanded = false },
-                        modifier = Modifier.background(BgDark)
-                    ) {
-                        DropdownMenuItem(text = { Text("English (US)", color = TextPrimary) }, onClick = { viewModel.setLanguage("en"); langDropdownExpanded = false })
-                        DropdownMenuItem(text = { Text("Español", color = TextPrimary) }, onClick = { viewModel.setLanguage("es"); langDropdownExpanded = false })
-                    }
-                }
-            }
-        }
-
-        // Section 5: Server Connection (.settings-section)
-        SettingsSectionCard(title = "Foobar2000 Connection") {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        // Section 4: Connection & Network Settings
+        SettingsSectionCard(title = "Server Connection") {
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Beefweb API URL", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = TextSecondary)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(
                             modifier = Modifier
-                                .size(8.dp)
+                                .size(10.dp)
                                 .clip(CircleShape)
-                                .background(if (isConnected) Color(0xFF10B981) else Color(0xEFEF4444))
+                                .background(if (isOffline) AccentAmber else if (isConnected) AccentGreen else AccentRed)
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = if (isConnected) "● Connected" else "● Disconnected",
-                            fontSize = 12.sp,
+                            text = if (isOffline) "Offline Mode" else if (isConnected) "Connected to foobar2000" else "Disconnected",
+                            fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (isConnected) Color(0xFF34D399) else Color(0xFFF87171)
+                            color = TextPrimary
                         )
                     }
+                    Switch(
+                        checked = isOffline,
+                        onCheckedChange = onOfflineToggle,
+                        colors = SwitchDefaults.colors(checkedThumbColor = AccentAmber, checkedTrackColor = AccentAmber.copy(alpha = 0.3f))
+                    )
                 }
 
-                TextField(
+                OutlinedTextField(
                     value = urlInput,
-                    onValueChange = { urlInput = it },
-                    placeholder = { Text("http://192.168.1.XX:8880", color = TextMuted) },
+                    onValueChange = {
+                        urlInput = it
+                        onServerUrlChange(it)
+                    },
+                    label = { Text("Beefweb Server URL", color = TextSecondary) },
                     singleLine = true,
-                    colors = TextFieldDefaults.colors(
-                        focusedContainerColor = Color(0x14FFFFFF),
-                        unfocusedContainerColor = Color(0x14FFFFFF),
-                        focusedIndicatorColor = Color.Transparent,
-                        unfocusedIndicatorColor = Color.Transparent,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = MaterialTheme.colorScheme.primary,
+                        unfocusedBorderColor = GlassBorder,
                         focusedTextColor = TextPrimary,
                         unfocusedTextColor = TextPrimary
                     ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
+                    modifier = Modifier.fillMaxWidth()
                 )
 
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Button(
-                        onClick = {
-                            viewModel.setServerUrl(urlInput)
-                            successMessage = "Server settings saved successfully!"
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(1f).height(44.dp)
-                    ) {
-                        Text("Save Settings", color = Color.White, fontWeight = FontWeight.Bold)
-                    }
-
-                    OutlinedButton(
-                        onClick = { viewModel.autoDiscoverServer() },
-                        enabled = !isDiscovering,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(1f).height(44.dp)
+                        onClick = onDiscoverServers,
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0x22FFFFFF)),
+                        modifier = Modifier.weight(1f)
                     ) {
                         if (isDiscovering) {
-                            CircularProgressIndicator(modifier = Modifier.size(16.dp), color = MaterialTheme.colorScheme.primary, strokeWidth = 2.dp)
+                            CircularProgressIndicator(color = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
                         } else {
                             Icon(Icons.Filled.Search, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
@@ -386,5 +347,39 @@ private fun SettingsSectionCard(
             modifier = Modifier.padding(bottom = 12.dp)
         )
         content()
+    }
+}
+
+// ============================================================================
+// Android Studio Previews for Real-time Visualization & Hand-Personalization
+// ============================================================================
+
+@Preview(name = "Settings Section Card Preview", showBackground = true, backgroundColor = 0xFF0A0A0C)
+@Composable
+fun SettingsSectionCardPreview() {
+    FooControlTheme {
+        Box(modifier = Modifier.padding(16.dp)) {
+            SettingsSectionCard(title = "Customization") {
+                Text("Adaptive UI Colors Enabled", color = TextPrimary, fontSize = 14.sp)
+            }
+        }
+    }
+}
+
+@Preview(name = "Settings Screen Preview", showBackground = true, backgroundColor = 0xFF0A0A0C)
+@Composable
+fun SettingsScreenPreview() {
+    FooControlTheme {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(BgDark)
+        ) {
+            SettingsScreenContent(
+                serverUrl = "http://192.168.1.50:8880",
+                isConnected = true,
+                volumeDb = -12.5
+            )
+        }
     }
 }

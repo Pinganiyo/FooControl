@@ -20,6 +20,7 @@ import coil.request.ImageRequest
 import com.ruben.foocontrol.ui.components.BottomNav
 import com.ruben.foocontrol.ui.components.DynamicBackground
 import com.ruben.foocontrol.ui.screens.*
+import androidx.compose.ui.tooling.preview.Preview
 import com.ruben.foocontrol.ui.theme.BgDark
 import com.ruben.foocontrol.ui.theme.FooControlTheme
 import com.ruben.foocontrol.ui.viewmodel.PlayerViewModel
@@ -38,8 +39,12 @@ fun FooControlApp(
 
     val activeItem = playerState?.activeItem
     val artworkUrl = remember(activeItem, serverUrl) {
-        if (activeItem != null && activeItem.playlistId.isNotEmpty() && activeItem.index >= 0) {
-            "$serverUrl/api/artwork/${activeItem.playlistId}/${activeItem.index}?width=540"
+        if (activeItem != null && activeItem.title.isNotEmpty() && activeItem.title != "Unknown Title") {
+            if (activeItem.playlistId.isNotEmpty() && activeItem.index >= 0) {
+                "$serverUrl/api/artwork/${activeItem.playlistId}/${activeItem.index}?maxWidth=800&maxHeight=800"
+            } else {
+                "$serverUrl/api/artwork/current?maxWidth=800&maxHeight=800&t=${activeItem.index}_${activeItem.title.hashCode()}"
+            }
         } else null
     }
 
@@ -115,6 +120,37 @@ fun FooControlApp(
                             )
                         )
                 )
+            }
+        }
+    }
+}
+
+@Preview(name = "Main App Shell Preview", showBackground = true, backgroundColor = 0xFF0A0A0C)
+@Composable
+fun FooControlAppPreview() {
+    FooControlTheme {
+        DynamicBackground {
+            Scaffold(
+                containerColor = Color.Transparent,
+                bottomBar = {
+                    BottomNav(
+                        currentScreen = ScreenState.Player,
+                        onNavigate = {}
+                    )
+                }
+            ) { innerPadding ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                ) {
+                    PlayerScreenContent(
+                        title = "Starboy",
+                        artist = "The Weeknd ft. Daft Punk",
+                        album = "Starboy",
+                        isPlaying = true
+                    )
+                }
             }
         }
     }

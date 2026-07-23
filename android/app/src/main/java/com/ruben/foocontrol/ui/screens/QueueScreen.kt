@@ -20,8 +20,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ruben.foocontrol.data.model.ActiveItem
 import com.ruben.foocontrol.data.model.TrackItem
 import com.ruben.foocontrol.ui.theme.*
 import com.ruben.foocontrol.ui.viewmodel.PlayerViewModel
@@ -34,9 +36,26 @@ fun QueueScreen(
 ) {
     val playerState by viewModel.playerState.collectAsState()
     val queueItems by viewModel.queueItems.collectAsState()
-    val activeItem = playerState.activeItem
-    val isShuffle = playerState.playbackMode >= 3
 
+    QueueScreenContent(
+        activeItem = playerState.activeItem,
+        queueItems = queueItems,
+        isShuffle = playerState.playbackMode >= 3,
+        onClose = onClose,
+        onTrackClick = { viewModel.playTrack(it) },
+        modifier = modifier
+    )
+}
+
+@Composable
+fun QueueScreenContent(
+    activeItem: ActiveItem = ActiveItem(),
+    queueItems: List<TrackItem> = emptyList(),
+    isShuffle: Boolean = false,
+    onClose: () -> Unit = {},
+    onTrackClick: (TrackItem) -> Unit = {},
+    modifier: Modifier = Modifier
+) {
     val totalDuration = remember(queueItems) {
         queueItems.sumOf { it.duration }
     }
@@ -50,7 +69,7 @@ fun QueueScreen(
             .fillMaxSize()
             .padding(horizontal = 16.dp, vertical = 12.dp)
     ) {
-        // Queue Header (.queue-header)
+        // Queue Header
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -122,7 +141,7 @@ fun QueueScreen(
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = activeItem.title.ifEmpty { "Unknown Track" },
+                            text = activeItem.title.ifEmpty { "Starboy" },
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Bold,
                             color = Color.White,
@@ -130,7 +149,7 @@ fun QueueScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = activeItem.artist.ifEmpty { "Unknown Artist" },
+                            text = activeItem.artist.ifEmpty { "The Weeknd" },
                             fontSize = 12.sp,
                             color = TextSecondary,
                             maxLines = 1,
@@ -175,7 +194,7 @@ fun QueueScreen(
                     QueueTrackRow(
                         index = index + 1,
                         track = track,
-                        onClick = { viewModel.playTrack(track) }
+                        onClick = { onTrackClick(track) }
                     )
                 }
             }
@@ -184,10 +203,10 @@ fun QueueScreen(
 }
 
 @Composable
-private fun QueueTrackRow(
+fun QueueTrackRow(
     index: Int,
     track: TrackItem,
-    onClick: () -> Unit
+    onClick: () -> Unit = {}
 ) {
     val durationFormatted = remember(track.duration) {
         val sec = track.duration
@@ -233,5 +252,43 @@ private fun QueueTrackRow(
         Text(text = durationFormatted, fontSize = 12.sp, color = TextMuted)
         Spacer(modifier = Modifier.width(8.dp))
         Icon(Icons.Filled.DragHandle, contentDescription = null, tint = TextMuted, modifier = Modifier.size(18.dp))
+    }
+}
+
+// ============================================================================
+// Android Studio Previews for Real-time Visualization & Hand-Personalization
+// ============================================================================
+
+@Preview(name = "Queue Track Row Preview", showBackground = true, backgroundColor = 0xFF0A0A0C)
+@Composable
+fun QueueTrackRowPreview() {
+    FooControlTheme {
+        Box(modifier = Modifier.padding(16.dp)) {
+            QueueTrackRow(
+                index = 1,
+                track = TrackItem(title = "Instant Crush", artist = "Daft Punk ft. Julian Casablancas", duration = 337.0)
+            )
+        }
+    }
+}
+
+@Preview(name = "Queue Screen Preview", showBackground = true, backgroundColor = 0xFF0A0A0C)
+@Composable
+fun QueueScreenPreview() {
+    FooControlTheme {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(BgDark)
+        ) {
+            QueueScreenContent(
+                activeItem = ActiveItem(columns = listOf("Starboy", "The Weeknd")),
+                queueItems = listOf(
+                    TrackItem(title = "Party Monster", artist = "The Weeknd", duration = 249.0),
+                    TrackItem(title = "False Alarm", artist = "The Weeknd", duration = 220.0),
+                    TrackItem(title = "Reminder", artist = "The Weeknd", duration = 218.0)
+                )
+            )
+        }
     }
 }

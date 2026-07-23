@@ -105,9 +105,25 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private val _adaptiveColorEnabled = MutableStateFlow(prefs.getBoolean("adaptive_color_enabled", true))
     val adaptiveColorEnabled: StateFlow<Boolean> = _adaptiveColorEnabled.asStateFlow()
 
+    private val _albumSortBy = MutableStateFlow(prefs.getString("album_sort_by", "name") ?: "name")
+    val albumSortBy: StateFlow<String> = _albumSortBy.asStateFlow()
+
+    private val _albumTypeFilter = MutableStateFlow(prefs.getString("album_type_filter", "all") ?: "all")
+    val albumTypeFilter: StateFlow<String> = _albumTypeFilter.asStateFlow()
+
+    private val _albumGridCols = MutableStateFlow(prefs.getInt("album_grid_cols", 2))
+    val albumGridCols: StateFlow<Int> = _albumGridCols.asStateFlow()
+
+    private val _artistSortBy = MutableStateFlow(prefs.getString("artist_sort_by", "tracks") ?: "tracks")
+    val artistSortBy: StateFlow<String> = _artistSortBy.asStateFlow()
+
+    private val _explorerActiveTab = MutableStateFlow(prefs.getString("explorer_active_tab", "Menu") ?: "Menu")
+    val explorerActiveTab: StateFlow<String> = _explorerActiveTab.asStateFlow()
+
     private val gson = Gson()
     private var api: BeefwebApi? = null
     private var pollingJob: Job? = null
+    private var playbackTickerJob: Job? = null
     private var activePopulationId = 0
 
     init {
@@ -139,11 +155,13 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         _currentScreen.value = screen
     }
 
+    private var playingTrackDominantColor: Color? = null
+
     fun setDominantColor(color: Color?) {
         _dominantColor.value = color
     }
 
-    fun extractAndSetDominantColor(palette: Palette?) {
+    fun extractAndSetDominantColor(palette: Palette?, isPlayingTrack: Boolean = true) {
         if (!_adaptiveColorEnabled.value || palette == null) {
             return
         }
@@ -153,7 +171,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val muted = palette.getMutedColor(0)
 
         val candidateInts = listOf(vibrant, lightVibrant, dominant, muted).filter { it != 0 }
-        if (candidateInts.isNotEmpty()) {
+        val extractedColor = if (candidateInts.isNotEmpty()) {
             var selectedInt = candidateInts.first()
             for (colorInt in candidateInts) {
                 val hsv = FloatArray(3)
@@ -173,10 +191,20 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 hsv[1] = 0.45f
                 selectedInt = android.graphics.Color.HSVToColor(hsv)
             }
-            _dominantColor.value = Color(selectedInt)
+            Color(selectedInt)
         } else {
-            val fallbackDom = palette.getDominantColor(0xFF3B82F6.toInt())
-            _dominantColor.value = Color(fallbackDom)
+            Color(palette.getDominantColor(0xFF3B82F6.toInt()))
+        }
+
+        if (isPlayingTrack) {
+            playingTrackDominantColor = extractedColor
+        }
+        _dominantColor.value = extractedColor
+    }
+
+    fun restoreCurrentTrackDominantColor() {
+        if (_adaptiveColorEnabled.value) {
+            _dominantColor.value = playingTrackDominantColor
         }
     }
 
@@ -196,6 +224,31 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         if (!enabled) {
             _dominantColor.value = null
         }
+    }
+
+    fun setAlbumSortBy(sort: String) {
+        prefs.edit().putString("album_sort_by", sort).apply()
+        _albumSortBy.value = sort
+    }
+
+    fun setAlbumTypeFilter(filter: String) {
+        prefs.edit().putString("album_type_filter", filter).apply()
+        _albumTypeFilter.value = filter
+    }
+
+    fun setAlbumGridCols(cols: Int) {
+        prefs.edit().putInt("album_grid_cols", cols).apply()
+        _albumGridCols.value = cols
+    }
+
+    fun setArtistSortBy(sort: String) {
+        prefs.edit().putString("artist_sort_by", sort).apply()
+        _artistSortBy.value = sort
+    }
+
+    fun setExplorerActiveTab(tab: String) {
+        prefs.edit().putString("explorer_active_tab", tab).apply()
+        _explorerActiveTab.value = tab
     }
 
     fun t(key: String): String {
@@ -260,6 +313,28 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    private fun updatePlaybackPosition(newState: PlayerState) {
+        _currentTime.value = newState.activeItem.position
+        if (newState.playbackState == "playing") {
+            if (playbackTickerJob?.isActive != true) {
+                playbackTickerJob = viewModelScope.launch(Dispatchers.Main) {
+                    val intervalMs = 100L
+                    while (isActive && _playerState.value.playbackState == "playing") {
+                        delay(intervalMs)
+                        val dur = _playerState.value.activeItem.duration
+                        if (dur > 0) {
+                            val nextTime = _currentTime.value + (intervalMs / 1000.0)
+                            _currentTime.value = nextTime.coerceAtMost(dur)
+                        }
+                    }
+                }
+            }
+        } else {
+            playbackTickerJob?.cancel()
+            playbackTickerJob = null
+        }
+    }
+
     private fun startPolling() {
         pollingJob?.cancel()
         if (_isOffline.value) return
@@ -271,9 +346,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                         _isConnected.value = true
                         val newState = response.body()!!.toPlayerState()
                         _playerState.value = newState
-                        if (newState.playbackState == "playing") {
-                            _currentTime.value = newState.activeItem.duration * 0.5
-                        }
+                        updatePlaybackPosition(newState)
                     } else {
                         _isConnected.value = false
                     }
@@ -300,26 +373,30 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             if (fooControlPlaylist != null) {
                 val activeId = fooControlPlaylist.id
                 cachedFooControlId = activeId
-                val itemsRes = api?.getPlaylistItems(activeId, "0:2000", "%title%,%artist%,%album%,%date%,%length_seconds%,%tracknumber%,%discnumber%,%path%")
+                val itemsRes = api?.getPlaylistItems(activeId, "0:2000", "%title%,%artist%,%album%,%date%,%length_seconds%,%tracknumber%,%discnumber%,%path%,%album artist%")
                 val rawItems = itemsRes?.body()?.playlistItems?.items ?: emptyList()
 
                 val trackList = rawItems.mapIndexed { idx, item ->
                     val cols = item.columns
                     val title = cols.getOrNull(0) ?: "Unknown Title"
                     val artist = cols.getOrNull(1) ?: "Unknown Artist"
-                    val album = cols.getOrNull(2) ?: "Unknown Album"
+                    val rawAlbum = cols.getOrNull(2) ?: "Unknown Album"
                     val rawDate = cols.getOrNull(3) ?: ""
                     val year = if (rawDate.length >= 4) rawDate.substring(0, 4) else rawDate
                     val lengthSec = cols.getOrNull(4)?.toDoubleOrNull() ?: 0.0
                     val trackNum = cols.getOrNull(5)?.toIntOrNull() ?: (idx + 1)
-                    val discNum = cols.getOrNull(6)?.toIntOrNull() ?: 1
+                    val rawDiscNum = cols.getOrNull(6)?.toIntOrNull() ?: 1
                     val path = cols.getOrNull(7) ?: ""
+                    val albumArtist = cols.getOrNull(8) ?: ""
+
+                    val (album, discNum) = normalizeAlbumTitleAndDisc(rawAlbum, rawDiscNum)
 
                     TrackItem(
                         id = "${activeId}_${idx}",
                         index = idx,
                         title = title,
                         artist = artist,
+                        albumArtist = albumArtist,
                         album = album,
                         year = year,
                         duration = lengthSec,
@@ -455,26 +532,30 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             val plId = collectionsPlaylist.id
             _collectionsPlaylistId.value = plId
 
-            val itemsRes = api?.getPlaylistItems(plId, "0:5000", "%title%,%artist%,%album%,%date%,%length_seconds%,%tracknumber%,%discnumber%,%path%")
+            val itemsRes = api?.getPlaylistItems(plId, "0:5000", "%title%,%artist%,%album%,%date%,%length_seconds%,%tracknumber%,%discnumber%,%path%,%album artist%")
             val rawItems = itemsRes?.body()?.playlistItems?.items ?: emptyList()
 
             val trackList = rawItems.mapIndexed { idx, item ->
                 val cols = item.columns
                 val title = cols.getOrNull(0) ?: "Track ${idx + 1}"
                 val artist = cols.getOrNull(1) ?: "Unknown Artist"
-                val album = cols.getOrNull(2) ?: "Unknown Album"
+                val rawAlbum = cols.getOrNull(2) ?: "Unknown Album"
                 val rawDate = cols.getOrNull(3) ?: ""
                 val year = if (rawDate.length >= 4) rawDate.substring(0, 4) else rawDate
                 val duration = cols.getOrNull(4)?.toDoubleOrNull() ?: 0.0
                 val trackNum = cols.getOrNull(5)?.toIntOrNull() ?: (idx + 1)
-                val discNum = cols.getOrNull(6)?.toIntOrNull() ?: 1
+                val rawDiscNum = cols.getOrNull(6)?.toIntOrNull() ?: 1
                 val path = cols.getOrNull(7) ?: ""
+                val albumArtist = cols.getOrNull(8) ?: ""
+
+                val (album, discNum) = normalizeAlbumTitleAndDisc(rawAlbum, rawDiscNum)
 
                 TrackItem(
                     id = "$plId-$idx",
                     index = idx,
                     title = title,
                     artist = artist,
+                    albumArtist = albumArtist,
                     album = album,
                     year = year,
                     duration = duration,
@@ -489,20 +570,34 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
             _libraryTracks.value = trackList
 
-            val albumGroups = trackList.groupBy { Pair(it.album, it.artist) }
-            val albumList = albumGroups.map { (key, groupTracks) ->
+            val albumGroups = trackList.groupBy { track ->
+                val cleanAlbumName = track.album.trim().ifEmpty { "Unknown Album" }
+                val effectiveArtist = getEffectiveAlbumArtist(track.albumArtist, track.artist)
+                Pair(cleanAlbumName.lowercase(), effectiveArtist.lowercase())
+            }
+
+            val albumList = albumGroups.map { (_, groupTracks) ->
                 val first = groupTracks.first()
+                val cleanAlbumName = first.album.trim().ifEmpty { "Unknown Album" }
+
+                val primaryArtist = groupTracks
+                    .map { getEffectiveAlbumArtist(it.albumArtist, it.artist) }
+                    .groupingBy { it }
+                    .eachCount()
+                    .maxByOrNull { it.value }?.key ?: first.artist.ifEmpty { "Unknown Artist" }
+
                 val albumYear = groupTracks.map { it.year }.firstOrNull { it.isNotBlank() } ?: ""
+
                 AlbumItem(
-                    id = "${key.first}-${key.second}",
-                    name = key.first.ifEmpty { "Unknown Album" },
-                    artist = key.second.ifEmpty { "Unknown Artist" },
+                    id = "${cleanAlbumName.lowercase()}-${primaryArtist.lowercase()}",
+                    name = cleanAlbumName,
+                    artist = primaryArtist,
                     year = albumYear,
                     trackCount = groupTracks.size,
                     totalDuration = groupTracks.sumOf { it.duration },
                     playlistId = plId,
                     itemIndex = first.itemIndex,
-                    tracks = groupTracks.sortedBy { it.trackNum }
+                    tracks = groupTracks.sortedWith(compareBy<TrackItem> { it.discNum }.thenBy { it.trackNum })
                 )
             }.sortedBy { it.name }
             _albums.value = albumList
@@ -598,22 +693,73 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun playTrackFromList(tracks: List<TrackItem>, targetTrack: TrackItem) {
+        if (tracks.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                // Robustly match targetTrack within tracks list
+                val foundIndex = tracks.indexOfFirst {
+                    it == targetTrack ||
+                    (it.id.isNotEmpty() && it.id == targetTrack.id) ||
+                    (it.path.isNotEmpty() && it.path.equals(targetTrack.path, ignoreCase = true)) ||
+                    (it.title.equals(targetTrack.title, ignoreCase = true) && it.trackNum == targetTrack.trackNum) ||
+                    it.title.equals(targetTrack.title, ignoreCase = true)
+                }
+                val targetIndex = if (foundIndex >= 0) foundIndex else 0
+
+                val fooControlId = getOrCreatePlaylist()
+                api?.clearPlaylist(fooControlId)
+
+                val paths = tracks.map { it.path }.filter { it.isNotEmpty() }
+                if (paths.isEmpty()) return@launch
+
+                // 1. Add all album tracks in order to playlist
+                api?.addPlaylistItems(fooControlId, AddPlaylistItemsRequest(items = paths))
+                setPlaybackMode(0)
+
+                // 2. Set as active playlist on foobar2000
+                try { api?.setCurrentPlaylist(fooControlId) } catch (e: Exception) {}
+
+                // 3. Poll briefly until foobar2000 registers the target track in the playlist
+                for (attempt in 0 until 5) {
+                    kotlinx.coroutines.delay(100)
+                    val itemsRes = api?.getPlaylistItems(fooControlId, range = "0:${paths.size}")
+                    val loadedCount = itemsRes?.body()?.playlistItems?.items?.size ?: 0
+                    if (loadedCount >= targetIndex + 1) break
+                }
+
+                // 4. Instantly play the EXACT selected track index in the album
+                api?.playPlaylistItem(fooControlId, targetIndex)
+
+                syncPlayQueueInternal()
+            } catch (e: Exception) { }
+        }
+    }
+
     fun playTrack(track: TrackItem) {
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val fooControlId = getOrCreatePlaylist()
-                if (track.playlistId == fooControlId) {
+                if (track.playlistId == fooControlId && track.itemIndex >= 0) {
                     api?.playPlaylistItem(fooControlId, track.itemIndex)
-                } else {
-                    playTracksInOrder(listOf(track))
+                    syncPlayQueueInternal()
+                    return@launch
                 }
+
+                // Find parent album containing this track
+                val parentAlbum = _albums.value.find { album ->
+                    album.tracks.any { it.path == track.path || (it.title == track.title && it.artist == track.artist) }
+                }
+
+                val tracksToPlay = parentAlbum?.tracks ?: listOf(track)
+                playTrackFromList(tracksToPlay, track)
             } catch (e: Exception) { }
         }
     }
 
     fun playAlbum(album: AlbumItem) {
         if (album.tracks.isNotEmpty()) {
-            playTracksInOrder(album.tracks)
+            playTrackFromList(album.tracks, album.tracks.first())
         }
     }
 
@@ -640,35 +786,15 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun playTracksInOrder(tracks: List<TrackItem>) {
-        if (tracks.isEmpty()) return
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                val plId = getOrCreatePlaylist()
-                api?.clearPlaylist(plId)
-
-                val paths = tracks.map { it.path }.filter { it.isNotEmpty() }
-                if (paths.isEmpty()) return@launch
-
-                api?.addPlaylistItems(plId, AddPlaylistItemsRequest(items = listOf(paths[0])))
-                setPlaybackMode(0)
-                api?.playPlaylistItem(plId, 0)
-
-                if (paths.size > 1) {
-                    val popId = ++activePopulationId
-                    for (i in 1 until paths.size) {
-                        if (popId != activePopulationId) break
-                        api?.addPlaylistItems(plId, AddPlaylistItemsRequest(items = listOf(paths[i])))
-                    }
-                }
-                syncPlayQueueInternal()
-            } catch (e: Exception) { }
+        if (tracks.isNotEmpty()) {
+            playTrackFromList(tracks, tracks.first())
         }
     }
 
     fun playAlbumShuffled(tracks: List<TrackItem>) {
-        val shuffled = tracks.toMutableList()
-        shuffled.shuffle()
-        playTracksInOrder(shuffled)
+        if (tracks.isEmpty()) return
+        val shuffled = tracks.shuffled()
+        playTrackFromList(shuffled, shuffled.first())
     }
 
     fun autoDiscoverServer() {
@@ -742,14 +868,74 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun moveQueueItem(sourceIndex: Int, targetIndex: Int) {
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                val plId = getOrCreatePlaylist()
-                api?.movePlaylistItems(plId, MovePlaylistItemsRequest(items = listOf(sourceIndex), targetIndex = targetIndex))
-                syncPlayQueueInternal()
-            } catch (e: Exception) { }
+    private fun getEffectiveAlbumArtist(rawAlbumArtist: String, rawArtist: String): String {
+        val cleanAlbumArtist = rawAlbumArtist.trim()
+        if (cleanAlbumArtist.isNotEmpty() && !cleanAlbumArtist.equals("Various Artists", ignoreCase = true)) {
+            return extractPrimaryArtist(cleanAlbumArtist)
         }
+
+        val cleanArtist = rawArtist.trim()
+        if (cleanArtist.isEmpty()) return "Unknown Artist"
+
+        if (cleanAlbumArtist.equals("Various Artists", ignoreCase = true)) {
+            return "Various Artists"
+        }
+
+        return extractPrimaryArtist(cleanArtist)
+    }
+
+    private fun extractPrimaryArtist(artistStr: String): String {
+        val trimmed = artistStr.trim()
+        if (trimmed.isEmpty()) return "Unknown Artist"
+
+        val lower = trimmed.lowercase()
+        val delimiters = listOf(
+            " feat. ", " ft. ", " featuring ", " (feat. ", " (ft. ", " (featuring ",
+            " with ", " & ", ", "
+        )
+
+        var firstCut = trimmed
+        for (delim in delimiters) {
+            val idx = lower.indexOf(delim)
+            if (idx > 0) {
+                val candidate = trimmed.substring(0, idx).trim()
+                if (candidate.isNotEmpty()) {
+                    firstCut = candidate
+                    break
+                }
+            }
+        }
+        return firstCut.trim().trim('(', ')', '[', ']', ';')
+    }
+
+    private fun normalizeAlbumTitleAndDisc(rawAlbum: String, rawDiscNum: Int): Pair<String, Int> {
+        var album = rawAlbum.trim()
+        if (album.isEmpty()) return Pair("Unknown Album", rawDiscNum)
+
+        var detectedDiscNum = if (rawDiscNum > 0) rawDiscNum else 1
+
+        val discRegexes = listOf(
+            Regex("""(?i)[\s\(\[\-_,]+(?:disc|cd|disk)[\s\._]*([0-9]+)[\s\)\\]*$"""),
+            Regex("""(?i)[\s\(\[\-_,]+(?:vol|volume)[\s\._]*([0-9]+)[\s\)\\]*$""")
+        )
+
+        for (regex in discRegexes) {
+            val match = regex.find(album)
+            if (match != null) {
+                val discVal = match.groupValues.getOrNull(1)?.toIntOrNull()
+                if (discVal != null && discVal > 0) {
+                    detectedDiscNum = discVal
+                }
+                album = album.substring(0, match.range.first).trim()
+                break
+            }
+        }
+
+        if (album.endsWith("()") || album.endsWith("[]")) {
+            album = album.substring(0, album.length - 2).trim()
+        }
+
+        return Pair(album.ifEmpty { rawAlbum.trim() }, detectedDiscNum)
     }
 
 }

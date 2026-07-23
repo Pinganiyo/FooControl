@@ -22,3 +22,7 @@ val GlassCardBorder = Color(0x1AFFFFFF)
 
 val ProgressBg = Color(0x1AFFFFFF)
 val NavBg = Color(0xE60A0A0C)
+
+val AccentGreen = Color(0xFF10B981)
+val AccentAmber = Color(0xFFF59E0B)
+val AccentRed = Color(0xFFEF4444)

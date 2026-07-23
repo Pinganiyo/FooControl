@@ -1,9 +1,15 @@
 package com.ruben.foocontrol.ui.screens
 
 import android.graphics.Bitmap
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
@@ -20,6 +26,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -27,6 +34,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.palette.graphics.Palette
@@ -42,7 +51,6 @@ fun PlayerScreen(
     onNavigate: (ScreenState) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
     val playerState by viewModel.playerState.collectAsState()
     val isConnected by viewModel.isConnected.collectAsState()
     val serverUrl by viewModel.serverUrl.collectAsState()
@@ -73,10 +81,54 @@ fun PlayerScreen(
 
     val artworkUrl = remember(activeItem, serverUrl) {
         if (activeItem.title.isNotEmpty() && activeItem.title != "Unknown Title" && !isOffline) {
-            "$serverUrl/api/artwork/current?maxWidth=1040&maxHeight=1040"
+            if (activeItem.playlistId.isNotEmpty() && activeItem.index >= 0) {
+                "$serverUrl/api/artwork/${activeItem.playlistId}/${activeItem.index}?maxWidth=1040&maxHeight=1040"
+            } else {
+                "$serverUrl/api/artwork/current?maxWidth=1040&maxHeight=1040&t=${activeItem.index}_${activeItem.title.hashCode()}"
+            }
         } else null
     }
 
+    PlayerScreenContent(
+        title = if (activeItem.title.isNotEmpty()) activeItem.title else "No track playing",
+        artist = if (activeItem.artist.isNotEmpty()) activeItem.artist else "-",
+        album = activeItem.album,
+        artworkUrl = artworkUrl,
+        isPlaying = isPlaying,
+        currentTime = currentTime,
+        duration = duration,
+        upcomingTrackTitle = upcomingTrack?.title,
+        isShuffle = isShuffle,
+        onSeek = { seconds -> viewModel.seekTo(seconds) },
+        onTogglePlayPause = { viewModel.togglePlayPause() },
+        onPlayNext = { viewModel.playNext() },
+        onPlayPrevious = { viewModel.playPrevious() },
+        onNavigate = onNavigate,
+        onPaletteExtracted = { palette -> viewModel.extractAndSetDominantColor(palette) },
+        modifier = modifier
+    )
+}
+
+@Composable
+fun PlayerScreenContent(
+    title: String,
+    artist: String,
+    album: String = "",
+    artworkUrl: String? = null,
+    isPlaying: Boolean = false,
+    currentTime: Double = 0.0,
+    duration: Double = 0.0,
+    upcomingTrackTitle: String? = null,
+    isShuffle: Boolean = false,
+    onSeek: (Double) -> Unit = {},
+    onTogglePlayPause: () -> Unit = {},
+    onPlayNext: () -> Unit = {},
+    onPlayPrevious: () -> Unit = {},
+    onNavigate: (ScreenState) -> Unit = {},
+    onPaletteExtracted: (Palette) -> Unit = {},
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
     val scale by animateFloatAsState(
         targetValue = if (isPlaying) 1.0f else 0.92f,
         animationSpec = tween(durationMillis = 400),
@@ -116,37 +168,26 @@ fun PlayerScreen(
                 .clip(RoundedCornerShape(28.dp))
                 .background(GlassCard)
                 .clickable {
-                    if (activeItem.album.isNotEmpty()) {
-                        onNavigate(ScreenState.AlbumDetail(activeItem.album, activeItem.artist))
+                    if (album.isNotEmpty()) {
+                        onNavigate(ScreenState.AlbumDetail(album, artist))
                     }
                 },
             contentAlignment = Alignment.Center
         ) {
-            if (artworkUrl != null) {
-                AsyncImage(
-                    model = ImageRequest.Builder(context)
-                        .data(artworkUrl)
-                        .allowHardware(false)
-                        .build(),
-                    contentDescription = "Album Artwork",
-                    contentScale = ContentScale.Crop,
-                    onSuccess = { result ->
-                        val drawable = result.result.drawable
-                        if (drawable is android.graphics.drawable.BitmapDrawable) {
-                            Palette.from(drawable.bitmap).generate { palette ->
-                                viewModel.extractAndSetDominantColor(palette)
-                            }
+            com.ruben.foocontrol.ui.components.SmartArtworkImage(
+                artworkUrl = artworkUrl,
+                contentDescription = "Album Artwork",
+                contentScale = ContentScale.Crop,
+                crossfadeDurationMs = 800,
+                onSuccess = { drawable ->
+                    if (drawable is android.graphics.drawable.BitmapDrawable) {
+                        Palette.from(drawable.bitmap).generate { palette ->
+                            if (palette != null) onPaletteExtracted(palette)
                         }
-                    },
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else {
-                Text(
-                    text = "♪",
-                    fontSize = 64.sp,
-                    color = TextMuted
-                )
-            }
+                    }
+                },
+                modifier = Modifier.fillMaxSize()
+            )
         }
 
         // Track Info
@@ -155,7 +196,7 @@ fun PlayerScreen(
             modifier = Modifier.fillMaxWidth()
         ) {
             Text(
-                text = if (activeItem.title.isNotEmpty()) activeItem.title else "No track playing",
+                text = title,
                 fontSize = 20.sp,
                 fontWeight = FontWeight.Bold,
                 color = TextPrimary,
@@ -165,22 +206,22 @@ fun PlayerScreen(
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = if (activeItem.artist.isNotEmpty()) activeItem.artist else "-",
+                text = artist,
                 fontSize = 15.sp,
                 color = TextSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center,
-                modifier = Modifier.pointerInput(activeItem.artist) {
+                modifier = Modifier.pointerInput(artist) {
                     detectTapGestures(
                         onLongPress = {
-                            if (activeItem.artist.isNotEmpty()) {
-                                onNavigate(ScreenState.ArtistDetail(activeItem.artist))
+                            if (artist.isNotEmpty() && artist != "-") {
+                                onNavigate(ScreenState.ArtistDetail(artist))
                             }
                         },
                         onTap = {
-                            if (activeItem.artist.isNotEmpty()) {
-                                onNavigate(ScreenState.ArtistDetail(activeItem.artist))
+                            if (artist.isNotEmpty() && artist != "-") {
+                                onNavigate(ScreenState.ArtistDetail(artist))
                             }
                         }
                     )
@@ -188,29 +229,13 @@ fun PlayerScreen(
             )
         }
 
-        // Progress Container
-        Column(modifier = Modifier.fillMaxWidth()) {
-            val progressPercent = if (duration > 0) (currentTime / duration).toFloat().coerceIn(0f, 1f) else 0f
-            Slider(
-                value = progressPercent,
-                onValueChange = { percent ->
-                    viewModel.seekTo((duration * percent).toDouble())
-                },
-                colors = SliderDefaults.colors(
-                    thumbColor = MaterialTheme.colorScheme.primary,
-                    activeTrackColor = MaterialTheme.colorScheme.primary,
-                    inactiveTrackColor = ProgressBg
-                ),
-                modifier = Modifier.fillMaxWidth()
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(formatTime(currentTime), fontSize = 12.sp, color = TextMuted)
-                Text(formatTime(duration), fontSize = 12.sp, color = TextMuted)
-            }
-        }
+        // Progress Time Bar (Customizable and Previewable)
+        CustomPlayerTimeBar(
+            currentTime = currentTime,
+            duration = duration,
+            onSeek = onSeek,
+            primaryColor = MaterialTheme.colorScheme.primary
+        )
 
         // Controls
         Row(
@@ -221,7 +246,7 @@ fun PlayerScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(
-                onClick = { viewModel.playPrevious() },
+                onClick = onPlayPrevious,
                 modifier = Modifier.size(48.dp)
             ) {
                 Icon(Icons.Filled.SkipPrevious, contentDescription = "Previous", tint = TextPrimary, modifier = Modifier.size(32.dp))
@@ -232,7 +257,7 @@ fun PlayerScreen(
                     .size(64.dp)
                     .clip(CircleShape)
                     .background(MaterialTheme.colorScheme.primary)
-                    .clickable { viewModel.togglePlayPause() },
+                    .clickable { onTogglePlayPause() },
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -244,7 +269,7 @@ fun PlayerScreen(
             }
 
             IconButton(
-                onClick = { viewModel.playNext() },
+                onClick = onPlayNext,
                 modifier = Modifier.size(48.dp)
             ) {
                 Icon(Icons.Filled.SkipNext, contentDescription = "Next", tint = TextPrimary, modifier = Modifier.size(32.dp))
@@ -258,7 +283,7 @@ fun PlayerScreen(
                 .padding(bottom = 8.dp),
             contentAlignment = Alignment.Center
         ) {
-            if (upcomingTrack != null || isShuffle) {
+            if (upcomingTrackTitle != null || isShuffle) {
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(20.dp))
@@ -274,7 +299,7 @@ fun PlayerScreen(
                         color = TextSecondary
                     )
                     Text(
-                        text = upcomingTrack?.title ?: "Random track",
+                        text = upcomingTrackTitle ?: "Random track",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = TextPrimary
@@ -285,9 +310,191 @@ fun PlayerScreen(
     }
 }
 
+/**
+ * Customizable Player Time Bar component for live playback progress and scrubbing.
+ * You can customize trackHeight, thumbSize, colors, and styling directly in Android Studio.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun CustomPlayerTimeBar(
+    currentTime: Double,
+    duration: Double,
+    onSeek: (Double) -> Unit,
+    modifier: Modifier = Modifier,
+    primaryColor: Color = MaterialTheme.colorScheme.primary,
+    trackBgColor: Color = ProgressBg,
+    trackHeight: Dp = 6.dp,
+    thumbSize: Dp = 16.dp,
+    showTooltipOnScrub: Boolean = true
+) {
+    var isScrubbing by remember { mutableStateOf(false) }
+    var scrubProgress by remember { mutableFloatStateOf(0f) }
+
+    val actualProgress = if (duration > 0) (currentTime / duration).toFloat().coerceIn(0f, 1f) else 0f
+    val displayProgress = if (isScrubbing) scrubProgress else actualProgress
+    val displayTime = if (isScrubbing) (scrubProgress * duration).toDouble() else currentTime
+    val remainingTime = (duration - displayTime).coerceAtLeast(0.0)
+
+    val thumbScale by animateFloatAsState(
+        targetValue = if (isScrubbing) 1.35f else 1.0f,
+        animationSpec = tween(durationMillis = 150),
+        label = "ThumbScale"
+    )
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        // Floating Target Time Tooltip when scrubbing
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            androidx.compose.animation.AnimatedVisibility(
+                visible = showTooltipOnScrub && isScrubbing,
+                enter = fadeIn(tween(120)),
+                exit = fadeOut(tween(120))
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = GlassCard,
+                    border = BorderStroke(1.dp, GlassCardBorder),
+                    shadowElevation = 6.dp
+                ) {
+                    Box(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = formatTime(displayTime),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = primaryColor
+                        )
+                    }
+                }
+            }
+        }
+
+        // Custom Slider with Gradient Track & Animated Thumb
+        Slider(
+            value = displayProgress,
+            onValueChange = { percent ->
+                isScrubbing = true
+                scrubProgress = percent
+            },
+            onValueChangeFinished = {
+                onSeek((scrubProgress * duration).toDouble())
+                isScrubbing = false
+            },
+            thumb = {
+                Box(
+                    modifier = Modifier
+                        .size(thumbSize)
+                        .scale(thumbScale)
+                        .clip(CircleShape)
+                        .background(primaryColor)
+                        .border(2.dp, Color.White.copy(alpha = 0.9f), CircleShape)
+                )
+            },
+            track = { sliderState ->
+                val fraction = sliderState.value
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(trackHeight)
+                        .clip(CircleShape)
+                        .background(trackBgColor)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(fraction)
+                            .fillMaxHeight()
+                            .clip(CircleShape)
+                            .background(
+                                Brush.horizontalGradient(
+                                    colors = listOf(
+                                        primaryColor.copy(alpha = 0.65f),
+                                        primaryColor
+                                    )
+                                )
+                            )
+                    )
+                }
+            },
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        Spacer(modifier = Modifier.height(2.dp))
+
+        // Time Labels Row
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = formatTime(displayTime),
+                fontSize = 12.sp,
+                fontWeight = if (isScrubbing) FontWeight.Bold else FontWeight.Medium,
+                color = if (isScrubbing) primaryColor else TextSecondary
+            )
+            Text(
+                text = if (duration > 0) "-${formatTime(remainingTime)}" else "0:00",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                color = TextMuted
+            )
+        }
+    }
+}
+
 private fun formatTime(seconds: Double): String {
     if (seconds <= 0 || seconds.isNaN()) return "0:00"
     val m = (seconds / 60).toInt()
     val s = (seconds % 60).toInt()
     return String.format("%d:%02d", m, s)
+}
+
+// ============================================================================
+// Android Studio Previews for Real-time Visualization & Hand-Personalization
+// ============================================================================
+
+@Preview(name = "Time Bar - Idle", showBackground = true, backgroundColor = 0xFF0A0A0C)
+@Composable
+fun CustomPlayerTimeBarPreview() {
+    FooControlTheme {
+        Box(modifier = Modifier.padding(16.dp)) {
+            CustomPlayerTimeBar(
+                currentTime = 85.0,
+                duration = 240.0,
+                onSeek = {}
+            )
+        }
+    }
+}
+
+@Preview(name = "Player Screen - Dark Mode", showBackground = true, backgroundColor = 0xFF0A0A0C)
+@Composable
+fun PlayerScreenPreview() {
+    FooControlTheme {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(BgDark)
+        ) {
+            PlayerScreenContent(
+                title = "Starboy",
+                artist = "The Weeknd ft. Daft Punk",
+                album = "Starboy",
+                isPlaying = true,
+                currentTime = 105.0,
+                duration = 230.0,
+                upcomingTrackTitle = "Blinding Lights",
+                isShuffle = false
+            )
+        }
+    }
 }

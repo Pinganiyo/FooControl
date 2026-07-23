@@ -5,6 +5,7 @@ import com.google.gson.annotations.SerializedName
 data class ActiveItem(
     val index: Int = -1,
     val duration: Double = 0.0,
+    val position: Double = 0.0,
     val columns: List<String> = emptyList(),
     val playlistId: String = ""
 ) {
@@ -53,6 +54,7 @@ data class TrackItem(
     val index: Int = 0,
     val title: String = "",
     val artist: String = "",
+    val albumArtist: String = "",
     val album: String = "",
     val year: String = "",
     val duration: Double = 0.0,
