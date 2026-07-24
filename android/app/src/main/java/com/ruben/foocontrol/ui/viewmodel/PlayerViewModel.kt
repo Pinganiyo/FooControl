@@ -24,6 +24,7 @@ import androidx.palette.graphics.Palette
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import com.ruben.foocontrol.ui.theme.AccentBlue
+import com.ruben.foocontrol.data.api.SpotifyCanvasRepository
 import com.ruben.foocontrol.util.Translation
 import java.io.File
 
@@ -104,6 +105,17 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _adaptiveColorEnabled = MutableStateFlow(prefs.getBoolean("adaptive_color_enabled", true))
     val adaptiveColorEnabled: StateFlow<Boolean> = _adaptiveColorEnabled.asStateFlow()
+
+    // Spotify Canvas
+    private val _spotifyCanvasEnabled = MutableStateFlow(prefs.getBoolean("spotify_canvas_enabled", false))
+    val spotifyCanvasEnabled: StateFlow<Boolean> = _spotifyCanvasEnabled.asStateFlow()
+
+    private val _canvasUrl = MutableStateFlow<String?>(null)
+    val canvasUrl: StateFlow<String?> = _canvasUrl.asStateFlow()
+
+    private val canvasRepository = SpotifyCanvasRepository()
+    private var lastCanvasTrackKey: String = ""
+    private var lastPreloadedQueueKey: String = ""
 
     private val _albumSortBy = MutableStateFlow(prefs.getString("album_sort_by", "name") ?: "name")
     val albumSortBy: StateFlow<String> = _albumSortBy.asStateFlow()
@@ -347,6 +359,44 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                         val newState = response.body()!!.toPlayerState()
                         _playerState.value = newState
                         updatePlaybackPosition(newState)
+
+                        // Fetch Spotify Canvas when the track changes
+                        val trackKey = "${newState.activeItem.title}||${newState.activeItem.artist}"
+                        if (_spotifyCanvasEnabled.value && trackKey != lastCanvasTrackKey && newState.activeItem.title.isNotBlank()) {
+                            lastCanvasTrackKey = trackKey
+                            _canvasUrl.value = null
+                            launch {
+                                android.util.Log.d("FooControlCanvas", "Track changed to '${newState.activeItem.title}'. Fetching Canvas...")
+                                val url = canvasRepository.fetchCanvasUrl(
+                                    title = newState.activeItem.title,
+                                    artist = newState.activeItem.artist
+                                )
+                                _canvasUrl.value = url
+                                if (url != null) {
+                                    android.util.Log.d("FooControlCanvas", "Loaded Canvas URL for active track: $url")
+                                } else {
+                                    android.util.Log.d("FooControlCanvas", "No Canvas available for active track '${newState.activeItem.title}'")
+                                }
+
+                                // Prefetch Canvas for next (+1) and next-next (+2) tracks in queue
+                                val activeIdx = newState.activeItem.index
+                                listOf(1, 2).forEach { offset ->
+                                    val upcomingTrack = _queueItems.value.find { it.index == activeIdx + offset }
+                                    if (upcomingTrack != null && upcomingTrack.title.isNotBlank()) {
+                                        launch {
+                                            android.util.Log.d("FooControlCanvas", "Prefetching Canvas (+$offset) in queue: '${upcomingTrack.title}' by '${upcomingTrack.artist}'")
+                                            canvasRepository.fetchCanvasUrl(
+                                                title = upcomingTrack.title,
+                                                artist = upcomingTrack.artist
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        } else if (!_spotifyCanvasEnabled.value && _canvasUrl.value != null) {
+                            _canvasUrl.value = null
+                            lastCanvasTrackKey = ""
+                        }
                     } else {
                         _isConnected.value = false
                     }
@@ -355,6 +405,22 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 syncPlayQueueInternal()
                 kotlinx.coroutines.delay(1000)
+            }
+        }
+    }
+
+    fun setSpotifyCanvasEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("spotify_canvas_enabled", enabled).apply()
+        _spotifyCanvasEnabled.value = enabled
+        if (!enabled) {
+            _canvasUrl.value = null
+            lastCanvasTrackKey = ""
+        } else {
+            // Automatically trigger sync & preloading as soon as user enables Canvas in Settings
+            lastCanvasTrackKey = ""
+            lastPreloadedQueueKey = ""
+            viewModelScope.launch(Dispatchers.IO) {
+                syncPlayQueueInternal()
             }
         }
     }
@@ -409,12 +475,44 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     )
                 }
                 _queueItems.value = trackList
+
+                val currentQueueKey = trackList.joinToString(",") { it.artist }
+                if (_spotifyCanvasEnabled.value && currentQueueKey != lastPreloadedQueueKey && trackList.isNotEmpty()) {
+                    lastPreloadedQueueKey = currentQueueKey
+                    triggerCanvasPreloadForTopArtists()
+                }
+
                 val activeIdx = _playerState.value.activeItem.index
                 val nextTrk = trackList.find { it.index == activeIdx + 1 } ?: trackList.firstOrNull()
                 _upcomingTrack.value = nextTrk?.copy(isUpcoming = true)
                 saveCachedLibrary()
             }
         } catch (e: Exception) { }
+    }
+
+    private fun triggerCanvasPreloadForTopArtists() {
+        if (!_spotifyCanvasEnabled.value) return
+
+        val sourceTracks = if (_libraryTracks.value.isNotEmpty()) _libraryTracks.value else _queueItems.value
+        if (sourceTracks.isEmpty()) return
+
+        // Extract primary artist for each track to accurately rank artists by downloaded track count
+        val topArtists = sourceTracks
+            .mapNotNull { trk ->
+                SpotifyCanvasRepository.splitArtistNames(trk.artist).firstOrNull()
+            }
+            .groupBy { it }
+            .mapValues { it.value.size }
+            .entries
+            .sortedByDescending { it.value }
+            .map { it.key }
+            .filter { it.isNotBlank() && it != "-" }
+            .take(15)
+
+        viewModelScope.launch(Dispatchers.IO) {
+            android.util.Log.d("FooControlCanvas", "Triggering artist Canvas preloading for top artists by downloaded track count: $topArtists")
+            canvasRepository.preloadArtistCanvases(topArtists)
+        }
     }
 
     fun fetchPlayQueue() {
@@ -924,23 +1022,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 syncPlayQueueInternal()
             } catch (e: Exception) { }
         }
-    }
-
-    fun playContextShuffled(tracks: List<TrackItem>, targetTrack: TrackItem) {
-        if (tracks.isEmpty()) return
-        val foundIndex = tracks.indexOfFirst {
-            it == targetTrack ||
-            (it.id.isNotEmpty() && it.id == targetTrack.id) ||
-            (it.path.isNotEmpty() && it.path.equals(targetTrack.path, ignoreCase = true)) ||
-            (it.title.equals(targetTrack.title, ignoreCase = true) && it.trackNum == targetTrack.trackNum) ||
-            it.title.equals(targetTrack.title, ignoreCase = true)
-        }
-        val startIndex = if (foundIndex >= 0) foundIndex else 0
-
-        val firstTrack = tracks[startIndex]
-        val others = tracks.filterIndexed { index, _ -> index != startIndex }.shuffled()
-        val finalList = listOf(firstTrack) + others
-        playTracksInOrder(finalList)
     }
 
     fun playContextShuffled(track: TrackItem) {

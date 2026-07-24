@@ -9,6 +9,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.MusicVideo
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
@@ -44,6 +45,7 @@ fun SettingsScreen(
     val adaptiveColorEnabled by viewModel.adaptiveColorEnabled.collectAsState()
     val artworkQuality by viewModel.artworkQuality.collectAsState()
     val language by viewModel.language.collectAsState()
+    val spotifyCanvasEnabled by viewModel.spotifyCanvasEnabled.collectAsState()
 
     SettingsScreenContent(
         serverUrl = serverUrl,
@@ -56,6 +58,7 @@ fun SettingsScreen(
         adaptiveColorEnabled = adaptiveColorEnabled,
         artworkQuality = artworkQuality,
         language = language,
+        spotifyCanvasEnabled = spotifyCanvasEnabled,
         onServerUrlChange = { viewModel.setServerUrl(it) },
         onOfflineToggle = { viewModel.setOfflineMode(it) },
         onAdaptiveColorToggle = { viewModel.setAdaptiveColorEnabled(it) },
@@ -65,6 +68,7 @@ fun SettingsScreen(
         onSyncLibrary = { viewModel.syncLibrary() },
         onDiscoverServers = { viewModel.autoDiscoverServer() },
         onDeepSyncLibrary = { paths, callback -> viewModel.deepSyncLibrary(paths, callback) },
+        onSpotifyCanvasToggle = { viewModel.setSpotifyCanvasEnabled(it) },
         modifier = modifier
     )
 }
@@ -82,6 +86,7 @@ fun SettingsScreenContent(
     adaptiveColorEnabled: Boolean = true,
     artworkQuality: String = "800",
     language: String = "en",
+    spotifyCanvasEnabled: Boolean = false,
     onServerUrlChange: (String) -> Unit = {},
     onOfflineToggle: (Boolean) -> Unit = {},
     onAdaptiveColorToggle: (Boolean) -> Unit = {},
@@ -91,6 +96,7 @@ fun SettingsScreenContent(
     onSyncLibrary: () -> Unit = {},
     onDiscoverServers: () -> Unit = {},
     onDeepSyncLibrary: (List<String>, (String) -> Unit) -> Unit = { _, _ -> },
+    onSpotifyCanvasToggle: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var urlInput by remember(serverUrl) { mutableStateOf(serverUrl) }
@@ -319,6 +325,42 @@ fun SettingsScreenContent(
 
                 if (discoveryStatus.isNotEmpty()) {
                     Text(text = discoveryStatus, fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+                }
+            }
+        }
+
+        // Section 5: Spotify Canvas
+        SettingsSectionCard(title = "Spotify Canvas") {
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.MusicVideo, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Column {
+                            Text("Enable Spotify Canvas", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
+                            Text("Show looping video behind the player", fontSize = 12.sp, color = TextSecondary)
+                        }
+                    }
+                    Switch(
+                        checked = spotifyCanvasEnabled,
+                        onCheckedChange = onSpotifyCanvasToggle,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = MaterialTheme.colorScheme.primary,
+                            checkedTrackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)
+                        )
+                    )
+                }
+
+                if (spotifyCanvasEnabled) {
+                    Text(
+                        "Works automatically — no setup required. Canvases load when a song starts playing.",
+                        fontSize = 12.sp,
+                        color = TextSecondary
+                    )
                 }
             }
         }

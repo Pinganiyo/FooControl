@@ -1,6 +1,8 @@
 package com.ruben.foocontrol.ui.screens
 
 import android.graphics.Bitmap
+import android.view.ViewGroup
+import android.widget.FrameLayout
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animateFloatAsState
@@ -24,10 +26,12 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -38,6 +42,10 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
 import androidx.palette.graphics.Palette
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
@@ -57,6 +65,7 @@ fun PlayerScreen(
     val isOffline by viewModel.isOffline.collectAsState()
     val currentTime by viewModel.currentTime.collectAsState()
     val upcomingTrack by viewModel.upcomingTrack.collectAsState()
+    val canvasUrl by viewModel.canvasUrl.collectAsState()
 
     val activeItem = playerState.activeItem
     val isPlaying = playerState.playbackState == "playing"
@@ -94,6 +103,7 @@ fun PlayerScreen(
         artist = if (activeItem.artist.isNotEmpty()) activeItem.artist else "-",
         album = activeItem.album,
         artworkUrl = artworkUrl,
+        canvasUrl = canvasUrl,
         isPlaying = isPlaying,
         currentTime = currentTime,
         duration = duration,
@@ -115,6 +125,7 @@ fun PlayerScreenContent(
     artist: String,
     album: String = "",
     artworkUrl: String? = null,
+    canvasUrl: String? = null,
     isPlaying: Boolean = false,
     currentTime: Double = 0.0,
     duration: Double = 0.0,
@@ -135,13 +146,84 @@ fun PlayerScreenContent(
         label = "AlbumArtScale"
     )
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(horizontal = 24.dp, vertical = 16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.SpaceBetween
-    ) {
+    // ExoPlayer for Spotify Canvas looping video
+    val exoPlayer = remember(canvasUrl) {
+        if (canvasUrl != null) {
+            ExoPlayer.Builder(context).build().apply {
+                setMediaItem(MediaItem.fromUri(canvasUrl))
+                repeatMode = Player.REPEAT_MODE_ONE
+                volume = 0f
+                addListener(object : Player.Listener {
+                    override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                        android.util.Log.e("FooControlCanvas", "ExoPlayer playback error for '$canvasUrl': ${error.message}", error)
+                    }
+                    override fun onIsPlayingChanged(isPlaying: Boolean) {
+                        android.util.Log.d("FooControlCanvas", "ExoPlayer isPlayingChanged: $isPlaying")
+                    }
+                })
+                prepare()
+                playWhenReady = true
+            }
+        } else null
+    }
+    DisposableEffect(exoPlayer) {
+        onDispose { exoPlayer?.release() }
+    }
+
+    Box(modifier = modifier.fillMaxSize()) {
+
+        // Spotify Canvas looping video layer (full screen background with smooth fade transitions)
+        AnimatedVisibility(
+            visible = !canvasUrl.isNullOrBlank() && exoPlayer != null,
+            enter = fadeIn(animationSpec = tween(500)),
+            exit = fadeOut(animationSpec = tween(300))
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                if (exoPlayer != null) {
+                    AndroidView(
+                        factory = { ctx ->
+                            androidx.media3.ui.PlayerView(ctx).apply {
+                                player = exoPlayer
+                                useController = false
+                                setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
+                                resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                                layoutParams = FrameLayout.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT
+                                )
+                                setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer { alpha = 0.65f }
+                    )
+                }
+                // Dark gradient overlay for optimal readability of white text & icons over moving video
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.Black.copy(alpha = 0.35f),
+                                    Color.Black.copy(alpha = 0.50f),
+                                    Color.Black.copy(alpha = 0.65f)
+                                )
+                            )
+                        )
+                )
+            }
+        }
+
+        // Player controls column
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 24.dp, vertical = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
         // Player Header
         Box(
             modifier = Modifier
@@ -157,6 +239,7 @@ fun PlayerScreenContent(
                 letterSpacing = 2.sp
             )
         }
+
 
         // Album Art Container
         Box(
@@ -305,9 +388,10 @@ fun PlayerScreenContent(
                         color = TextPrimary
                     )
                 }
+                }
             }
         }
-    }
+    } // end outer Box
 }
 
 /**
