@@ -44,13 +44,35 @@ class SpotifyCanvasRepository {
     suspend fun fetchCanvasUrl(
         title: String,
         artist: String,
-        clientId: String = "",
-        clientSecret: String = ""
+        isrc: String = "",
+        clientId: String = SpotifyCredentials.CLIENT_ID,
+        clientSecret: String = SpotifyCredentials.CLIENT_SECRET
     ): String? = withContext(Dispatchers.IO) {
-        if (title.isBlank()) return@withContext null
+        var lookupTitle = title
+        var lookupArtist = artist
 
-        val cleanTitle = title.replace(Regex("""\(.*?\)|\[.*?\]"""), "").trim()
-        val cleanArtist = artist.replace(Regex("""\(.*?\)|\[.*?\]"""), "").trim()
+        if (isrc.isNotBlank()) {
+            val isrcMeta = fetchCanvasByIsrc(isrc)
+            if (isrcMeta != null) {
+                Log.d(TAG, "ISRC '$isrc' resolved via Deezer: '${isrcMeta.first}' by '${isrcMeta.second}'")
+                lookupTitle = isrcMeta.first
+                lookupArtist = isrcMeta.second
+            }
+        }
+
+        val cleanTitle = lookupTitle.replace(Regex("""\(.*?\)|\[.*?\]"""), "").trim()
+        val cleanArtist = lookupArtist.replace(Regex("""\(.*?\)|\[.*?\]"""), "").trim()
+
+        if (cleanTitle.isBlank() ||
+            cleanTitle.equals("Unknown Title", ignoreCase = true) ||
+            cleanTitle.equals("No track playing", ignoreCase = true)
+        ) return@withContext null
+
+        if (cleanArtist.isBlank() ||
+            cleanArtist == "-" ||
+            cleanArtist.equals("Unknown Artist", ignoreCase = true)
+        ) return@withContext null
+
         val cacheKey = "${cleanTitle.lowercase()}||${cleanArtist.lowercase()}"
 
         // Check memory cache first for positive canvas hits
@@ -64,22 +86,18 @@ class SpotifyCanvasRepository {
         Log.d(TAG, "Fetching Canvas online for '$cleanTitle' by '$cleanArtist'...")
 
         try {
-            // 1. KEYLESS METHOD: Search artist canvas repository & match title via public oEmbed
-            val keylessCanvas = fetchCanvasKeyless(cleanTitle, cleanArtist)
-            if (!keylessCanvas.isNullOrBlank()) {
-                canvasCache[cacheKey] = keylessCanvas
-                Log.d(TAG, "Canvas FOUND (Keyless) for '$cleanTitle': $keylessCanvas")
-                return@withContext keylessCanvas
-            }
+            var resolvedTrackId: String? = null
 
-            // 2. OPTIONAL CLIENT CREDENTIALS METHOD: If user provided clientId + clientSecret
+            // 1. CLIENT CREDENTIALS METHOD (if user provided Client ID + Secret in SpotifyCredentials.kt)
             if (clientId.isNotBlank() && clientSecret.isNotBlank()) {
+                Log.d(TAG, "Attempting Spotify API search via Client Credentials for '$cleanTitle'...")
                 val token = getAccessToken(clientId, clientSecret)
                 if (token != null) {
                     val trackId = searchTrackId(token, cleanTitle, cleanArtist)
                     if (trackId != null) {
-                        val canvasUrl = fetchCanvasFromCanvasDownloader(trackId)
-                            ?: fetchCanvasFromProxy(trackId)
+                        resolvedTrackId = trackId
+                        Log.d(TAG, "Found Spotify Track ID '$trackId' for '$cleanTitle'. Fetching Canvas...")
+                        val canvasUrl = fetchCanvasFromCanvasDownloader(trackId, cleanArtist)
                         if (!canvasUrl.isNullOrBlank()) {
                             canvasCache[cacheKey] = canvasUrl
                             Log.d(TAG, "Canvas FOUND (via Client Credentials) for '$cleanTitle': $canvasUrl")
@@ -87,6 +105,14 @@ class SpotifyCanvasRepository {
                         }
                     }
                 }
+            }
+
+            // 2. KEYLESS FALLBACK: Search artist canvas repository & match title via public oEmbed
+            val keylessCanvas = fetchCanvasKeyless(cleanTitle, cleanArtist, targetTrackId = resolvedTrackId)
+            if (!keylessCanvas.isNullOrBlank()) {
+                canvasCache[cacheKey] = keylessCanvas
+                Log.d(TAG, "Canvas FOUND (Keyless) for '$cleanTitle': $keylessCanvas")
+                return@withContext keylessCanvas
             }
         } catch (e: Exception) {
             Log.e(TAG, "Error fetching Canvas for '$cleanTitle': ${e.message}")
@@ -112,9 +138,9 @@ class SpotifyCanvasRepository {
      * Keyless Canvas fetching with high-concurrency:
      * 1. Query canvasdownloader API for individual artist slugs (e.g. "Tainy, Jhayco" -> "Tainy")
      * 2. Scrape pages 1 to 4 CONCURRENTLY using async/awaitAll
-     * 3. Verify track candidates CONCURRENTLY via public Spotify oEmbed
+     * 3. Verify track candidates via direct targetTrackId match OR public Spotify oEmbed
      */
-    private suspend fun fetchCanvasKeyless(title: String, artist: String): String? = coroutineScope {
+    private suspend fun fetchCanvasKeyless(title: String, artist: String, targetTrackId: String? = null): String? = coroutineScope {
         val individualArtists = splitArtistNames(artist)
         if (individualArtists.isEmpty()) return@coroutineScope null
 
@@ -146,7 +172,7 @@ class SpotifyCanvasRepository {
                     artistsArray.getJSONObject(aIdx).optString("slug", "").takeIf { it.isNotBlank() }
                 }
 
-                Log.d(TAG, "Searching artist '$singleArtist' (slugs: $topArtists) pages 1..4 for track '$title'...")
+                Log.d(TAG, "Searching Canvas for track '$title' by '$singleArtist'...")
 
                 for (artistSlug in topArtists) {
                     // Fetch pages 1 to 4 CONCURRENTLY
@@ -179,6 +205,20 @@ class SpotifyCanvasRepository {
                     for (html in pagesHtml) {
                         val blocks = html.split("""<div class="artist-page__canvas-container"""")
                         if (blocks.size <= 1) continue
+
+                        // Direct check if targetTrackId is present in page HTML
+                        if (!targetTrackId.isNullOrBlank()) {
+                            for (block in blocks.drop(1)) {
+                                if (block.contains("spotify:track:$targetTrackId")) {
+                                    val videoMatch = Regex("""<source\s+src="([^"]+)"""").find(block)
+                                    if (videoMatch != null && videoMatch.groupValues[1].isNotBlank()) {
+                                        val rawVideoUrl = videoMatch.groupValues[1].replace("#t=0.001", "")
+                                        Log.d(TAG, "EXACT TRACK ID MATCH FOUND! (ID: $targetTrackId) -> $rawVideoUrl")
+                                        return@coroutineScope rawVideoUrl
+                                    }
+                                }
+                            }
+                        }
 
                         // Parse candidates from the HTML page
                         val candidates = blocks.drop(1).mapNotNull { block ->
@@ -225,7 +265,7 @@ class SpotifyCanvasRepository {
     private fun normalizeString(str: String): String {
         val clean = str.replace(Regex("""\(.*?\)|\[.*?\]"""), "").trim()
         val unaccented = java.text.Normalizer.normalize(clean, java.text.Normalizer.Form.NFD)
-            .replace(Regex("""\p{M}"""), "")
+            .replace(Regex("""\p{InCombiningDiacriticalMarks}+"""), "")
         return unaccented.lowercase().trim()
     }
 
@@ -283,88 +323,147 @@ class SpotifyCanvasRepository {
     }
 
     private fun searchTrackId(token: String, title: String, artist: String): String? {
-        val query = URLEncoder.encode("track:$title artist:$artist", "UTF-8")
-        val url = "https://api.spotify.com/v1/search?q=$query&type=track&limit=1"
-        val request = Request.Builder()
-            .url(url)
-            .get()
-            .addHeader("Authorization", "Bearer $token")
-            .build()
+        val mainArtist = splitArtistNames(artist).firstOrNull() ?: artist
+        val queries = listOf(
+            "track:$title artist:$mainArtist",
+            "$title $mainArtist"
+        )
+        for (qStr in queries) {
+            try {
+                val query = URLEncoder.encode(qStr, "UTF-8")
+                val url = "https://api.spotify.com/v1/search?q=$query&type=track&limit=1"
+                val request = Request.Builder()
+                    .url(url)
+                    .get()
+                    .addHeader("Authorization", "Bearer $token")
+                    .build()
 
-        return client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) return null
-            val json = JSONObject(response.body?.string() ?: return null)
-            val items = json
-                .optJSONObject("tracks")
-                ?.optJSONArray("items") ?: return null
-            if (items.length() == 0) return null
-            val id = items.getJSONObject(0).optString("id", "")
-            if (id.isNotBlank()) id else null
-        }
-    }
-
-    private fun fetchCanvasFromCanvasDownloader(trackId: String): String? {
-        try {
-            val url = "https://www.canvasdownloader.com/canvas?link=https://open.spotify.com/track/$trackId&db=no"
-            val request = Request.Builder()
-                .url(url)
-                .addHeader("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
-                .get()
-                .build()
-
-            return client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return null
-                val html = response.body?.string() ?: return null
-
-                val regex = Regex("""<source\s+src="([^"]+)"""")
-                val match = regex.find(html)
-                if (match != null && match.groupValues[1].isNotBlank()) {
-                    return match.groupValues[1].replace("#t=0.001", "")
+                val resultId = client.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) {
+                        if (response.code == 403) {
+                            Log.w(TAG, "Spotify API search returned 403 Forbidden (Client Credentials search restricted).")
+                        } else {
+                            Log.w(TAG, "Spotify API search error for '$qStr': HTTP ${response.code}")
+                        }
+                        return@use null
+                    }
+                    val json = JSONObject(response.body?.string() ?: return@use null)
+                    val items = json
+                        .optJSONObject("tracks")
+                        ?.optJSONArray("items") ?: return@use null
+                    if (items.length() == 0) return@use null
+                    val id = items.getJSONObject(0).optString("id", "")
+                    if (id.isNotBlank()) id else null
                 }
-
-                val cdnRegex = Regex("""(https://canvaz\.scdn\.co/upload/[^"]+)""")
-                val cdnMatch = cdnRegex.find(html)
-                if (cdnMatch != null && cdnMatch.groupValues[1].isNotBlank()) {
-                    val cleanCdn = cdnMatch.groupValues[1].split("\"")[0].split("'")[0].split(" ")[0]
-                    return cleanCdn.replace("#t=0.001", "")
-                }
-                null
+                if (resultId != null) return resultId
+            } catch (e: Exception) {
+                Log.e(TAG, "searchTrackId exception for '$qStr': ${e.message}")
             }
-        } catch (e: Exception) {
-            // Ignore error
         }
         return null
     }
 
-    private fun fetchCanvasFromProxy(trackId: String): String? {
+    private fun fetchCanvasFromCanvasDownloader(trackId: String, artist: String = ""): String? {
+        if (trackId.isBlank()) return null
         try {
-            val url = "https://spotifycanvas.com/api?id=$trackId"
-            val request = Request.Builder()
-                .url(url)
-                .get()
-                .addHeader("Accept", "application/json")
-                .build()
+            val mainArtist = splitArtistNames(artist).firstOrNull() ?: artist
+            if (mainArtist.isNotBlank()) {
+                val qEnc = URLEncoder.encode(mainArtist, "UTF-8")
+                val searchUrl = "https://www.canvasdownloader.com/api/search?q=$qEnc"
+                val reqSearch = Request.Builder()
+                    .url(searchUrl)
+                    .addHeader("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+                    .addHeader("Accept", "application/json")
+                    .get()
+                    .build()
 
-            return client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return null
-                val body = response.body?.string() ?: return null
-                val json = JSONObject(body)
+                val searchJsonString = try {
+                    client.newCall(reqSearch).execute().use { resp ->
+                        if (resp.isSuccessful) resp.body?.string() else null
+                    }
+                } catch (e: Exception) { null }
 
-                val direct = if (json.has("canvas")) json.getString("canvas") else null
-                if (!direct.isNullOrBlank()) return direct
+                if (!searchJsonString.isNullOrBlank()) {
+                    val searchJson = JSONObject(searchJsonString)
+                    val artistsArray = searchJson.optJSONArray("artists")
+                    if (artistsArray != null && artistsArray.length() > 0) {
+                        val topSlugs = (0 until minOf(2, artistsArray.length())).mapNotNull { idx ->
+                            artistsArray.getJSONObject(idx).optString("slug", "").takeIf { it.isNotBlank() }
+                        }
+                        for (slug in topSlugs) {
+                            for (page in 1..4) {
+                                val pageUrl = if (page == 1) {
+                                    "https://www.canvasdownloader.com/artists/$slug"
+                                } else {
+                                    "https://www.canvasdownloader.com/artists/$slug?page=$page"
+                                }
+                                val reqArtist = Request.Builder()
+                                    .url(pageUrl)
+                                    .addHeader("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+                                    .get()
+                                    .build()
 
-                val canvases = json.optJSONArray("canvases")
-                if (canvases != null && canvases.length() > 0) {
-                    val obj = canvases.getJSONObject(0)
-                    val canvasUrl = if (obj.has("canvas_url")) obj.getString("canvas_url") else null
-                    if (!canvasUrl.isNullOrBlank()) return canvasUrl
+                                val html = try {
+                                    client.newCall(reqArtist).execute().use { resp ->
+                                        if (resp.isSuccessful) resp.body?.string() else null
+                                    }
+                                } catch (e: Exception) { null }
+
+                                if (html.isNullOrBlank()) continue
+                                val blocks = html.split("""<div class="artist-page__canvas-container"""")
+                                if (blocks.size <= 1) continue
+
+                                for (block in blocks.drop(1)) {
+                                    if (block.contains("spotify:track:$trackId")) {
+                                        val videoMatch = Regex("""<source\s+src="([^"]+)"""").find(block)
+                                        if (videoMatch != null && videoMatch.groupValues[1].isNotBlank()) {
+                                            return videoMatch.groupValues[1].replace("#t=0.001", "")
+                                        }
+                                        val cdnRegex = Regex("""(https://canvaz\.scdn\.co/upload/[^"'<>\s]+)""")
+                                        val cdnMatch = cdnRegex.find(block)
+                                        if (cdnMatch != null && cdnMatch.groupValues[1].isNotBlank()) {
+                                            return cdnMatch.groupValues[1].replace("#t=0.001", "")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
-                null
             }
         } catch (e: Exception) {
-            // Ignore error
+            Log.e(TAG, "fetchCanvasFromCanvasDownloader error: ${e.message}")
         }
         return null
+    }
+
+    /**
+     * Resolves metadata via ISRC using Deezer's free API
+     */
+    private suspend fun fetchCanvasByIsrc(isrc: String): Pair<String, String>? = coroutineScope {
+        val cleanIsrc = isrc.trim()
+        if (cleanIsrc.isBlank()) return@coroutineScope null
+        try {
+            val deezerUrl = "https://api.deezer.com/track/isrc:$cleanIsrc"
+            val req = Request.Builder()
+                .url(deezerUrl)
+                .addHeader("User-Agent", "Mozilla/5.0")
+                .get()
+                .build()
+            val jsonStr = client.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) resp.body?.string() else null
+            } ?: return@coroutineScope null
+
+            val json = JSONObject(jsonStr)
+            val title = json.optString("title", "")
+            val artist = json.optJSONObject("artist")?.optString("name", "") ?: ""
+            if (title.isNotBlank() && artist.isNotBlank()) {
+                return@coroutineScope Pair(title, artist)
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Deezer ISRC lookup error for '$cleanIsrc': ${e.message}")
+        }
+        null
     }
 
     /**

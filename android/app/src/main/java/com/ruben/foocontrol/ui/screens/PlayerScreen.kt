@@ -4,7 +4,7 @@ import android.graphics.Bitmap
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -46,8 +46,15 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
+import android.view.TextureView
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.palette.graphics.Palette
 import coil.compose.AsyncImage
+import kotlinx.coroutines.*
 import coil.request.ImageRequest
 import com.ruben.foocontrol.ui.theme.*
 import com.ruben.foocontrol.ui.viewmodel.PlayerViewModel
@@ -146,19 +153,91 @@ fun PlayerScreenContent(
         label = "AlbumArtScale"
     )
 
-    // ExoPlayer for Spotify Canvas looping video
+    val scope = rememberCoroutineScope()
+    var reverseJobHolder by remember { mutableStateOf<Job?>(null) }
+    var captureJobHolder by remember { mutableStateOf<Job?>(null) }
+    var textureViewRef by remember { mutableStateOf<TextureView?>(null) }
+    val capturedFrames = remember(canvasUrl) { mutableListOf<Bitmap>() }
+    var currentReverseBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var isReversing by remember { mutableStateOf(false) }
+
+    val reverseAlpha by animateFloatAsState(
+        targetValue = if (isReversing && currentReverseBitmap != null) 0.65f else 0f,
+        animationSpec = tween(durationMillis = 150),
+        label = "ReverseOverlayAlpha"
+    )
+
+    // ExoPlayer for Spotify Canvas looping video (Ping-Pong / Boomerang playback: forward -> reverse -> forward -> reverse...)
     val exoPlayer = remember(canvasUrl) {
         if (canvasUrl != null) {
+            reverseJobHolder?.cancel()
+            reverseJobHolder = null
+            captureJobHolder?.cancel()
+            captureJobHolder = null
+            capturedFrames.clear()
+            currentReverseBitmap = null
+            isReversing = false
+
             ExoPlayer.Builder(context).build().apply {
                 setMediaItem(MediaItem.fromUri(canvasUrl))
-                repeatMode = Player.REPEAT_MODE_ONE
+                repeatMode = Player.REPEAT_MODE_OFF
                 volume = 0f
                 addListener(object : Player.Listener {
-                    override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                        android.util.Log.e("FooControlCanvas", "ExoPlayer playback error for '$canvasUrl': ${error.message}", error)
+                    override fun onPlaybackStateChanged(playbackState: Int) {
+                        if (playbackState == Player.STATE_ENDED) {
+                            this@apply.pause()
+                            captureJobHolder?.cancel()
+                            captureJobHolder = null
+
+                            reverseJobHolder?.cancel()
+                            reverseJobHolder = scope.launch(Dispatchers.Main) {
+                                val framesCount = capturedFrames.size
+                                if (framesCount > 0) {
+                                    isReversing = true
+                                    val stepDelay = 33L // ~30 FPS matching video speed
+                                    for (i in (framesCount - 1) downTo 0) {
+                                        if (!isActive) break
+                                        currentReverseBitmap = capturedFrames[i]
+                                        delay(stepDelay)
+                                    }
+                                }
+                                if (isActive) {
+                                    // Start playing forward under overlay before fading out
+                                    this@apply.seekTo(0L)
+                                    this@apply.play()
+                                    delay(100L) // Wait for first forward frame to render
+                                    isReversing = false
+                                    delay(150L) // Wait for smooth alpha fade-out
+                                    capturedFrames.clear()
+                                    currentReverseBitmap = null
+                                }
+                            }
+                        }
                     }
                     override fun onIsPlayingChanged(isPlaying: Boolean) {
-                        android.util.Log.d("FooControlCanvas", "ExoPlayer isPlayingChanged: $isPlaying")
+                        if (isPlaying && !isReversing) {
+                            captureJobHolder?.cancel()
+                            captureJobHolder = scope.launch(Dispatchers.Main) {
+                                while (isActive && this@apply.isPlaying) {
+                                    delay(33L) // Capture at ~30 FPS matching video
+                                    textureViewRef?.let { tv ->
+                                        if (tv.isAvailable && tv.width > 0 && tv.height > 0) {
+                                            try {
+                                                val bmp = tv.getBitmap()
+                                                if (bmp != null) {
+                                                    capturedFrames.add(bmp)
+                                                }
+                                            } catch (e: Exception) {
+                                                // Ignore frame capture error
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                        android.util.Log.e("FooControlCanvas", "ExoPlayer playback error for '$canvasUrl': ${error.message}", error)
                     }
                 })
                 prepare()
@@ -167,14 +246,37 @@ fun PlayerScreenContent(
         } else null
     }
     DisposableEffect(exoPlayer) {
-        onDispose { exoPlayer?.release() }
+        onDispose {
+            captureJobHolder?.cancel()
+            reverseJobHolder?.cancel()
+            capturedFrames.clear()
+            exoPlayer?.release()
+        }
     }
+
+    val hasCanvas = !canvasUrl.isNullOrBlank() && exoPlayer != null
+
+    val containerPaddingHorizontal by animateDpAsState(
+        targetValue = if (hasCanvas) 16.dp else 24.dp,
+        animationSpec = tween(500),
+        label = "ContainerPaddingHorizontal"
+    )
+    val containerPaddingVertical by animateDpAsState(
+        targetValue = if (hasCanvas) 12.dp else 16.dp,
+        animationSpec = tween(500),
+        label = "ContainerPaddingVertical"
+    )
+    val artworkScale by animateFloatAsState(
+        targetValue = if (hasCanvas) 0.3f else scale,
+        animationSpec = tween(400),
+        label = "ArtworkScale"
+    )
 
     Box(modifier = modifier.fillMaxSize()) {
 
         // Spotify Canvas looping video layer (full screen background with smooth fade transitions)
         AnimatedVisibility(
-            visible = !canvasUrl.isNullOrBlank() && exoPlayer != null,
+            visible = hasCanvas,
             enter = fadeIn(animationSpec = tween(500)),
             exit = fadeOut(animationSpec = tween(300))
         ) {
@@ -182,22 +284,45 @@ fun PlayerScreenContent(
                 if (exoPlayer != null) {
                     AndroidView(
                         factory = { ctx ->
-                            androidx.media3.ui.PlayerView(ctx).apply {
-                                player = exoPlayer
-                                useController = false
-                                setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
-                                resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                            TextureView(ctx).apply {
                                 layoutParams = FrameLayout.LayoutParams(
                                     ViewGroup.LayoutParams.MATCH_PARENT,
                                     ViewGroup.LayoutParams.MATCH_PARENT
                                 )
-                                setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                                textureViewRef = this
+                                exoPlayer.setVideoTextureView(this)
                             }
+                        },
+                        update = { tv ->
+                            textureViewRef = tv
+                            exoPlayer.setVideoTextureView(tv)
                         },
                         modifier = Modifier
                             .fillMaxSize()
                             .graphicsLayer { alpha = 0.65f }
                     )
+
+                    // Hardware-accelerated reverse playback bitmap overlay (zero recomposition flicker, smooth crossfade)
+                    if (reverseAlpha > 0f) {
+                        Canvas(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer { alpha = reverseAlpha }
+                        ) {
+                            currentReverseBitmap?.let { bmp ->
+                                if (!bmp.isRecycled) {
+                                    drawIntoCanvas { canvas ->
+                                        canvas.nativeCanvas.drawBitmap(
+                                            bmp,
+                                            null,
+                                            android.graphics.RectF(0f, 0f, size.width, size.height),
+                                            null
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
                 // Dark gradient overlay for optimal readability of white text & icons over moving video
                 Box(
@@ -220,114 +345,153 @@ fun PlayerScreenContent(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 24.dp, vertical = 16.dp),
+                .padding(horizontal = containerPaddingHorizontal, vertical = containerPaddingVertical),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.SpaceBetween
+            verticalArrangement = if (hasCanvas) Arrangement.Bottom else Arrangement.SpaceBetween
         ) {
-        // Player Header
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 8.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = "NOW PLAYING",
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Bold,
-                color = TextSecondary,
-                letterSpacing = 2.sp
-            )
-        }
+            // Player Header
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = if (hasCanvas) 4.dp else 8.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "NOW PLAYING",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TextSecondary,
+                    letterSpacing = 2.sp
+                )
+            }
 
-
-        // Album Art Container
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .fillMaxHeight(0.48f)
-                .aspectRatio(1.0f)
-                .scale(scale)
-                .clip(RoundedCornerShape(28.dp))
-                .background(GlassCard)
-                .clickable {
-                    if (album.isNotEmpty()) {
-                        onNavigate(ScreenState.AlbumDetail(album, artist))
-                    }
-                },
-            contentAlignment = Alignment.Center
-        ) {
-            com.ruben.foocontrol.ui.components.SmartArtworkImage(
-                artworkUrl = artworkUrl,
-                contentDescription = "Album Artwork",
-                contentScale = ContentScale.Crop,
-                crossfadeDurationMs = 800,
-                onSuccess = { drawable ->
-                    if (drawable is android.graphics.drawable.BitmapDrawable) {
-                        Palette.from(drawable.bitmap).generate { palette ->
-                            if (palette != null) onPaletteExtracted(palette)
-                        }
-                    }
-                },
-                modifier = Modifier.fillMaxSize()
-            )
-        }
-
-        // Track Info
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text(
-                text = title,
-                fontSize = 20.sp,
-                fontWeight = FontWeight.Bold,
-                color = TextPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = artist,
-                fontSize = 15.sp,
-                color = TextSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.pointerInput(artist) {
-                    detectTapGestures(
-                        onLongPress = {
-                            if (artist.isNotEmpty() && artist != "-") {
-                                onNavigate(ScreenState.ArtistDetail(artist))
+            // Album Art Container (Smoothly animates/shrinks when Canvas is active)
+            AnimatedVisibility(
+                visible = !hasCanvas,
+                enter = fadeIn(animationSpec = tween(500)),
+                exit = fadeOut(animationSpec = tween(300))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .fillMaxHeight(0.48f)
+                        .aspectRatio(1.0f)
+                        .scale(artworkScale)
+                        .clip(RoundedCornerShape(28.dp))
+                        .background(GlassCard)
+                        .clickable {
+                            if (album.isNotEmpty()) {
+                                onNavigate(ScreenState.AlbumDetail(album, artist))
                             }
                         },
-                        onTap = {
-                            if (artist.isNotEmpty() && artist != "-") {
-                                onNavigate(ScreenState.ArtistDetail(artist))
+                    contentAlignment = Alignment.Center
+                ) {
+                    com.ruben.foocontrol.ui.components.SmartArtworkImage(
+                        artworkUrl = artworkUrl,
+                        contentDescription = "Album Artwork",
+                        contentScale = ContentScale.Crop,
+                        crossfadeDurationMs = 800,
+                        onSuccess = { drawable ->
+                            if (drawable is android.graphics.drawable.BitmapDrawable) {
+                                Palette.from(drawable.bitmap).generate { palette ->
+                                    if (palette != null) onPaletteExtracted(palette)
+                                }
                             }
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
+
+            // Track Info (With mini artwork thumbnail when Canvas is active)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = if (hasCanvas) Arrangement.Start else Arrangement.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = if (hasCanvas) 6.dp else 12.dp)
+            ) {
+                if (hasCanvas) {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(GlassCard)
+                            .clickable {
+                                if (album.isNotEmpty()) {
+                                    onNavigate(ScreenState.AlbumDetail(album, artist))
+                                }
+                            }
+                    ) {
+                        com.ruben.foocontrol.ui.components.SmartArtworkImage(
+                            artworkUrl = artworkUrl,
+                            contentDescription = "Mini Album Artwork",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                }
+
+                Column(
+                    horizontalAlignment = if (hasCanvas) Alignment.Start else Alignment.CenterHorizontally,
+                    modifier = Modifier.weight(1f, fill = false)
+                ) {
+                    Text(
+                        text = title,
+                        fontSize = if (hasCanvas) 18.sp else 20.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = if (hasCanvas) TextAlign.Start else TextAlign.Center
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = artist,
+                        fontSize = if (hasCanvas) 14.sp else 15.sp,
+                        color = TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = if (hasCanvas) TextAlign.Start else TextAlign.Center,
+                        modifier = Modifier.pointerInput(artist) {
+                            detectTapGestures(
+                                onLongPress = {
+                                    if (artist.isNotEmpty() && artist != "-") {
+                                        onNavigate(ScreenState.ArtistDetail(artist))
+                                    }
+                                },
+                                onTap = {
+                                    if (artist.isNotEmpty() && artist != "-") {
+                                        onNavigate(ScreenState.ArtistDetail(artist))
+                                    }
+                                }
+                            )
                         }
                     )
                 }
+            }
+
+            // Progress Time Bar (Customizable and Previewable)
+            CustomPlayerTimeBar(
+                currentTime = currentTime,
+                duration = duration,
+                onSeek = onSeek,
+                primaryColor = MaterialTheme.colorScheme.primary
             )
-        }
 
-        // Progress Time Bar (Customizable and Previewable)
-        CustomPlayerTimeBar(
-            currentTime = currentTime,
-            duration = duration,
-            onSeek = onSeek,
-            primaryColor = MaterialTheme.colorScheme.primary
-        )
+            if (hasCanvas) {
+                Spacer(modifier = Modifier.height(6.dp))
+            }
 
-        // Controls
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 24.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+            // Controls
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = if (hasCanvas) 16.dp else 24.dp, vertical = if (hasCanvas) 4.dp else 0.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
             IconButton(
                 onClick = onPlayPrevious,
                 modifier = Modifier.size(48.dp)

@@ -360,16 +360,24 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                         _playerState.value = newState
                         updatePlaybackPosition(newState)
 
-                        // Fetch Spotify Canvas when the track changes
-                        val trackKey = "${newState.activeItem.title}||${newState.activeItem.artist}"
-                        if (_spotifyCanvasEnabled.value && trackKey != lastCanvasTrackKey && newState.activeItem.title.isNotBlank()) {
+                        // Fetch Spotify Canvas when the track changes (skip blank/unknown titles)
+                        val title = newState.activeItem.title.trim()
+                        val artist = newState.activeItem.artist.trim()
+                        val isInvalidTrack = title.isBlank() ||
+                                title.equals("Unknown Title", ignoreCase = true) ||
+                                title.equals("No track playing", ignoreCase = true) ||
+                                artist.equals("Unknown Artist", ignoreCase = true)
+
+                        val trackKey = "$title||$artist"
+                        if (_spotifyCanvasEnabled.value && !isInvalidTrack && trackKey != lastCanvasTrackKey) {
                             lastCanvasTrackKey = trackKey
                             _canvasUrl.value = null
                             launch {
-                                android.util.Log.d("FooControlCanvas", "Track changed to '${newState.activeItem.title}'. Fetching Canvas...")
+                                android.util.Log.d("FooControlCanvas", "Track changed to '$title'. Fetching Canvas...")
                                 val url = canvasRepository.fetchCanvasUrl(
                                     title = newState.activeItem.title,
-                                    artist = newState.activeItem.artist
+                                    artist = newState.activeItem.artist,
+                                    isrc = newState.activeItem.isrc
                                 )
                                 _canvasUrl.value = url
                                 if (url != null) {
@@ -416,12 +424,35 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             _canvasUrl.value = null
             lastCanvasTrackKey = ""
         } else {
-            // Automatically trigger sync & preloading as soon as user enables Canvas in Settings
+            // Automatically trigger ISRC Canvas preloading for all library tracks with ISRCs
             lastCanvasTrackKey = ""
             lastPreloadedQueueKey = ""
+            preloadAllIsrcCanvases()
             viewModelScope.launch(Dispatchers.IO) {
                 syncPlayQueueInternal()
             }
+        }
+    }
+
+    fun preloadTopArtistsCanvases() {
+        triggerCanvasPreloadForTopArtists()
+    }
+
+    private fun preloadAllIsrcCanvases() {
+        if (!_spotifyCanvasEnabled.value) return
+        val tracksWithIsrc = _libraryTracks.value.filter { it.isrc.isNotBlank() }
+        if (tracksWithIsrc.isEmpty()) return
+
+        viewModelScope.launch(Dispatchers.IO) {
+            android.util.Log.d("FooControlCanvas", "Starting background ISRC Canvas preload for ${tracksWithIsrc.size} library tracks with ISRCs...")
+            tracksWithIsrc.forEach { trk ->
+                canvasRepository.fetchCanvasUrl(
+                    title = trk.title,
+                    artist = trk.artist,
+                    isrc = trk.isrc
+                )
+            }
+            android.util.Log.d("FooControlCanvas", "Finished background ISRC Canvas preloading.")
         }
     }
 
@@ -439,7 +470,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             if (fooControlPlaylist != null) {
                 val activeId = fooControlPlaylist.id
                 cachedFooControlId = activeId
-                val itemsRes = api?.getPlaylistItems(activeId, "0:2000", "%title%,%artist%,%album%,%date%,%length_seconds%,%tracknumber%,%discnumber%,%path%,%album artist%")
+                val itemsRes = api?.getPlaylistItems(activeId, "0:2000", "%title%,%artist%,%album%,%date%,%length_seconds%,%tracknumber%,%discnumber%,%path%,%album artist%,%isrc%")
                 val rawItems = itemsRes?.body()?.playlistItems?.items ?: emptyList()
 
                 val trackList = rawItems.mapIndexed { idx, item ->
@@ -454,6 +485,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     val rawDiscNum = cols.getOrNull(6)?.toIntOrNull() ?: 1
                     val path = cols.getOrNull(7) ?: ""
                     val albumArtist = cols.getOrNull(8) ?: ""
+                    val isrc = cols.getOrNull(9) ?: ""
 
                     val (album, discNum) = normalizeAlbumTitleAndDisc(rawAlbum, rawDiscNum)
 
@@ -471,16 +503,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                         path = path,
                         playlistId = activeId,
                         itemIndex = idx,
+                        isrc = isrc,
                         columns = cols
                     )
                 }
                 _queueItems.value = trackList
-
-                val currentQueueKey = trackList.joinToString(",") { it.artist }
-                if (_spotifyCanvasEnabled.value && currentQueueKey != lastPreloadedQueueKey && trackList.isNotEmpty()) {
-                    lastPreloadedQueueKey = currentQueueKey
-                    triggerCanvasPreloadForTopArtists()
-                }
 
                 val activeIdx = _playerState.value.activeItem.index
                 val nextTrk = trackList.find { it.index == activeIdx + 1 } ?: trackList.firstOrNull()

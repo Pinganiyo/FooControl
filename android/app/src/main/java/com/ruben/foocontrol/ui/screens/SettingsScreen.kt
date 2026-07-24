@@ -69,6 +69,7 @@ fun SettingsScreen(
         onDiscoverServers = { viewModel.autoDiscoverServer() },
         onDeepSyncLibrary = { paths, callback -> viewModel.deepSyncLibrary(paths, callback) },
         onSpotifyCanvasToggle = { viewModel.setSpotifyCanvasEnabled(it) },
+        onPreloadTopArtistsCanvases = { viewModel.preloadTopArtistsCanvases() },
         modifier = modifier
     )
 }
@@ -97,6 +98,7 @@ fun SettingsScreenContent(
     onDiscoverServers: () -> Unit = {},
     onDeepSyncLibrary: (List<String>, (String) -> Unit) -> Unit = { _, _ -> },
     onSpotifyCanvasToggle: (Boolean) -> Unit = {},
+    onPreloadTopArtistsCanvases: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var urlInput by remember(serverUrl) { mutableStateOf(serverUrl) }
@@ -355,12 +357,24 @@ fun SettingsScreenContent(
                     )
                 }
 
-                if (spotifyCanvasEnabled) {
+        if (spotifyCanvasEnabled) {
                     Text(
-                        "Works automatically — no setup required. Canvases load when a song starts playing.",
+                        "Automatically pre-fetches Canvas videos for all tracks with ISRC tags.",
                         fontSize = 12.sp,
                         color = TextSecondary
                     )
+                    Button(
+                        onClick = onPreloadTopArtistsCanvases,
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp)
+                    ) {
+                        Icon(Icons.Filled.MusicVideo, contentDescription = null, tint = BgDark, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Preload Top Artists Canvases", color = BgDark, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    }
                 }
             }
         }

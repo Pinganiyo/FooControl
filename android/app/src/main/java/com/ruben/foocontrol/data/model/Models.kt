@@ -12,6 +12,7 @@ data class ActiveItem(
     val title: String get() = columns.getOrNull(0) ?: "Unknown Title"
     val artist: String get() = columns.getOrNull(1) ?: "Unknown Artist"
     val album: String get() = columns.getOrNull(2) ?: ""
+    val isrc: String get() = columns.getOrNull(9) ?: ""
 }
 
 data class VolumeState(
@@ -64,6 +65,7 @@ data class TrackItem(
     val playlistId: String = "",
     val itemIndex: Int = 0,
     val isUpcoming: Boolean = false,
+    val isrc: String = "",
     val columns: List<String> = emptyList()
 )
 
