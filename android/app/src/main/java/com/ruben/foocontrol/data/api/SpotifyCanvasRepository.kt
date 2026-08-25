@@ -60,7 +60,7 @@ class SpotifyCanvasRepository {
             }
         }
 
-        val cleanTitle = lookupTitle.replace(Regex("""\(.*?\)|\[.*?\]"""), "").trim()
+        val cleanTitle = lookupTitle.replace(Regex("""\(.*?\)|\[.*?\]"""), "").replace(Regex("""^\d+[\s.\-_]+"""), "").trim()
         val cleanArtist = lookupArtist.replace(Regex("""\(.*?\)|\[.*?\]"""), "").trim()
 
         if (cleanTitle.isBlank() ||
@@ -175,8 +175,8 @@ class SpotifyCanvasRepository {
                 Log.d(TAG, "Searching Canvas for track '$title' by '$singleArtist'...")
 
                 for (artistSlug in topArtists) {
-                    // Fetch pages 1 to 4 CONCURRENTLY
-                    val pageDeferreds = (1..4).map { page ->
+                    // Fetch pages 1 to 10 CONCURRENTLY (artists like Bad Bunny have 6+ pages of canvases)
+                    val pageDeferreds = (1..10).map { page ->
                         async(Dispatchers.IO) {
                             val pageUrl = if (page == 1) {
                                 "https://www.canvasdownloader.com/artists/$artistSlug"
@@ -263,10 +263,12 @@ class SpotifyCanvasRepository {
     }
 
     private fun normalizeString(str: String): String {
-        val clean = str.replace(Regex("""\(.*?\)|\[.*?\]"""), "").trim()
+        var clean = str.replace(Regex("""\(.*?\)|\[.*?\]"""), "").trim()
+        clean = clean.replace(Regex("""^\d+[\s.\-_]+"""), "").trim()
         val unaccented = java.text.Normalizer.normalize(clean, java.text.Normalizer.Form.NFD)
             .replace(Regex("""\p{InCombiningDiacriticalMarks}+"""), "")
-        return unaccented.lowercase().trim()
+        val alphaNumericOnly = unaccented.replace(Regex("""[^a-zA-Z0-9\s]"""), "")
+        return alphaNumericOnly.lowercase().trim().replace(Regex("""\s+"""), " ")
     }
 
     /**
@@ -391,7 +393,7 @@ class SpotifyCanvasRepository {
                             artistsArray.getJSONObject(idx).optString("slug", "").takeIf { it.isNotBlank() }
                         }
                         for (slug in topSlugs) {
-                            for (page in 1..4) {
+                            for (page in 1..10) {
                                 val pageUrl = if (page == 1) {
                                     "https://www.canvasdownloader.com/artists/$slug"
                                 } else {
@@ -502,10 +504,10 @@ class SpotifyCanvasRepository {
                 val artistSlug = artistsArray.getJSONObject(0).optString("slug", "")
                 if (artistSlug.isBlank()) continue
 
-                Log.d(TAG, "Preloading 4 Canvas pages for artist '$artist' (slug: $artistSlug)...")
+                Log.d(TAG, "Preloading 10 Canvas pages for artist '$artist' (slug: $artistSlug)...")
 
-                // Scan pages 1..4 concurrently
-                val pageDeferreds = (1..4).map { page ->
+                // Scan pages 1..10 concurrently
+                val pageDeferreds = (1..10).map { page ->
                     async(Dispatchers.IO) {
                         val pageUrl = if (page == 1) {
                             "https://www.canvasdownloader.com/artists/$artistSlug"

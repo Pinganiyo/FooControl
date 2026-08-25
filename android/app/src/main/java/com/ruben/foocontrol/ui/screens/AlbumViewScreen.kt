@@ -36,6 +36,7 @@ import com.ruben.foocontrol.data.model.TrackItem
 import com.ruben.foocontrol.ui.components.ContextMenuBottomSheet
 import com.ruben.foocontrol.ui.theme.*
 import com.ruben.foocontrol.ui.viewmodel.PlayerViewModel
+import com.ruben.foocontrol.util.toSearchNormalized
 
 @Composable
 fun AlbumViewScreen(
@@ -53,10 +54,14 @@ fun AlbumViewScreen(
 
     val artistAlbums = remember(albums, artistName) {
         if (artistName.isBlank()) emptyList()
-        else albums.filter { album ->
-            album.artist.equals(artistName, ignoreCase = true) ||
-            album.artist.contains(artistName, ignoreCase = true) ||
-            album.tracks.any { it.artist.contains(artistName, ignoreCase = true) }
+        else {
+            val normTarget = artistName.toSearchNormalized()
+            albums.filter { album ->
+                val normAlbumArtist = album.artist.toSearchNormalized()
+                normAlbumArtist == normTarget ||
+                normAlbumArtist.contains(normTarget) ||
+                album.tracks.any { it.artist.toSearchNormalized().contains(normTarget) }
+            }
         }
     }
 

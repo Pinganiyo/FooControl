@@ -26,6 +26,7 @@ import coil.compose.AsyncImage
 import com.ruben.foocontrol.data.model.ArtistItem
 import com.ruben.foocontrol.ui.theme.*
 import com.ruben.foocontrol.ui.viewmodel.PlayerViewModel
+import com.ruben.foocontrol.util.toSearchNormalized
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -66,8 +67,8 @@ fun ArtistBrowserScreenContent(
 
     val filteredAndSortedArtists = remember(artists, searchQuery, sortBy) {
         val filtered = if (searchQuery.isNotBlank()) {
-            val query = searchQuery.lowercase()
-            artists.filter { it.name.lowercase().contains(query) }
+            val query = searchQuery.toSearchNormalized()
+            artists.filter { it.name.toSearchNormalized().contains(query) }
         } else {
             artists
         }

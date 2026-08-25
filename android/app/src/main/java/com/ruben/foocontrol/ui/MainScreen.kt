@@ -40,10 +40,12 @@ fun FooControlApp(
     val activeItem = playerState?.activeItem
     val artworkUrl = remember(activeItem, serverUrl) {
         if (activeItem != null && activeItem.title.isNotEmpty() && activeItem.title != "Unknown Title") {
+            val titleHash = activeItem.title.hashCode()
+            val artistHash = activeItem.artist.hashCode()
             if (activeItem.playlistId.isNotEmpty() && activeItem.index >= 0) {
-                "$serverUrl/api/artwork/${activeItem.playlistId}/${activeItem.index}?maxWidth=800&maxHeight=800"
+                "$serverUrl/api/artwork/${activeItem.playlistId}/${activeItem.index}?maxWidth=800&maxHeight=800&t=${activeItem.index}_${titleHash}_${artistHash}"
             } else {
-                "$serverUrl/api/artwork/current?maxWidth=800&maxHeight=800&t=${activeItem.index}_${activeItem.title.hashCode()}"
+                "$serverUrl/api/artwork/current?maxWidth=800&maxHeight=800&t=${activeItem.index}_${titleHash}_${artistHash}"
             }
         } else null
     }

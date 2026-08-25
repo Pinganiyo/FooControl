@@ -30,6 +30,8 @@ import com.ruben.foocontrol.ui.components.ContextMenuBottomSheet
 import com.ruben.foocontrol.ui.theme.*
 import com.ruben.foocontrol.ui.viewmodel.PlayerViewModel
 
+import com.ruben.foocontrol.util.toSearchNormalized
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun SearchScreen(
@@ -74,12 +76,12 @@ fun SearchScreenContent(
         if (searchQuery.isBlank()) {
             emptyList()
         } else {
-            val q = searchQuery.lowercase()
+            val q = searchQuery.toSearchNormalized()
             allTracks.filter {
-                it.title.lowercase().contains(q) ||
-                it.artist.lowercase().contains(q) ||
-                it.album.lowercase().contains(q)
-            }.take(50)
+                it.title.toSearchNormalized().contains(q) ||
+                it.artist.toSearchNormalized().contains(q) ||
+                it.album.toSearchNormalized().contains(q)
+            }.take(100)
         }
     }
 

@@ -261,3 +261,10 @@ object Translation {
         return dict[key] ?: en[key] ?: key
     }
 }
+
+fun String.toSearchNormalized(): String {
+    if (this.isEmpty()) return ""
+    val normalized = java.text.Normalizer.normalize(this, java.text.Normalizer.Form.NFD)
+    return Regex("\\p{InCombiningDiacriticalMarks}+").replace(normalized, "").lowercase()
+}
+

@@ -97,10 +97,12 @@ fun PlayerScreen(
 
     val artworkUrl = remember(activeItem, serverUrl) {
         if (activeItem.title.isNotEmpty() && activeItem.title != "Unknown Title" && !isOffline) {
+            val titleHash = activeItem.title.hashCode()
+            val artistHash = activeItem.artist.hashCode()
             if (activeItem.playlistId.isNotEmpty() && activeItem.index >= 0) {
-                "$serverUrl/api/artwork/${activeItem.playlistId}/${activeItem.index}?maxWidth=1040&maxHeight=1040"
+                "$serverUrl/api/artwork/${activeItem.playlistId}/${activeItem.index}?maxWidth=1040&maxHeight=1040&t=${activeItem.index}_${titleHash}_${artistHash}"
             } else {
-                "$serverUrl/api/artwork/current?maxWidth=1040&maxHeight=1040&t=${activeItem.index}_${activeItem.title.hashCode()}"
+                "$serverUrl/api/artwork/current?maxWidth=1040&maxHeight=1040&t=${activeItem.index}_${titleHash}_${artistHash}"
             }
         } else null
     }
@@ -154,83 +156,27 @@ fun PlayerScreenContent(
     )
 
     val scope = rememberCoroutineScope()
-    var reverseJobHolder by remember { mutableStateOf<Job?>(null) }
-    var captureJobHolder by remember { mutableStateOf<Job?>(null) }
     var textureViewRef by remember { mutableStateOf<TextureView?>(null) }
-    val capturedFrames = remember(canvasUrl) { mutableListOf<Bitmap>() }
-    var currentReverseBitmap by remember { mutableStateOf<Bitmap?>(null) }
-    var isReversing by remember { mutableStateOf(false) }
+    var firstFrameBitmap by remember { mutableStateOf<Bitmap?>(null) }
 
-    val reverseAlpha by animateFloatAsState(
-        targetValue = if (isReversing && currentReverseBitmap != null) 0.65f else 0f,
-        animationSpec = tween(durationMillis = 150),
-        label = "ReverseOverlayAlpha"
-    )
-
-    // ExoPlayer for Spotify Canvas looping video (Ping-Pong / Boomerang playback: forward -> reverse -> forward -> reverse...)
+    // ExoPlayer for Spotify Canvas looping video (repeatMode = Player.REPEAT_MODE_ONE, with first frame stored in background)
     val exoPlayer = remember(canvasUrl) {
         if (canvasUrl != null) {
-            reverseJobHolder?.cancel()
-            reverseJobHolder = null
-            captureJobHolder?.cancel()
-            captureJobHolder = null
-            capturedFrames.clear()
-            currentReverseBitmap = null
-            isReversing = false
+            firstFrameBitmap = null
 
             ExoPlayer.Builder(context).build().apply {
                 setMediaItem(MediaItem.fromUri(canvasUrl))
-                repeatMode = Player.REPEAT_MODE_OFF
+                repeatMode = Player.REPEAT_MODE_ONE
                 volume = 0f
                 addListener(object : Player.Listener {
-                    override fun onPlaybackStateChanged(playbackState: Int) {
-                        if (playbackState == Player.STATE_ENDED) {
-                            this@apply.pause()
-                            captureJobHolder?.cancel()
-                            captureJobHolder = null
-
-                            reverseJobHolder?.cancel()
-                            reverseJobHolder = scope.launch(Dispatchers.Main) {
-                                val framesCount = capturedFrames.size
-                                if (framesCount > 0) {
-                                    isReversing = true
-                                    val stepDelay = 33L // ~30 FPS matching video speed
-                                    for (i in (framesCount - 1) downTo 0) {
-                                        if (!isActive) break
-                                        currentReverseBitmap = capturedFrames[i]
-                                        delay(stepDelay)
-                                    }
-                                }
-                                if (isActive) {
-                                    // Start playing forward under overlay before fading out
-                                    this@apply.seekTo(0L)
-                                    this@apply.play()
-                                    delay(100L) // Wait for first forward frame to render
-                                    isReversing = false
-                                    delay(150L) // Wait for smooth alpha fade-out
-                                    capturedFrames.clear()
-                                    currentReverseBitmap = null
-                                }
-                            }
-                        }
-                    }
-                    override fun onIsPlayingChanged(isPlaying: Boolean) {
-                        if (isPlaying && !isReversing) {
-                            captureJobHolder?.cancel()
-                            captureJobHolder = scope.launch(Dispatchers.Main) {
-                                while (isActive && this@apply.isPlaying) {
-                                    delay(33L) // Capture at ~30 FPS matching video
-                                    textureViewRef?.let { tv ->
-                                        if (tv.isAvailable && tv.width > 0 && tv.height > 0) {
-                                            try {
-                                                val bmp = tv.getBitmap()
-                                                if (bmp != null) {
-                                                    capturedFrames.add(bmp)
-                                                }
-                                            } catch (e: Exception) {
-                                                // Ignore frame capture error
-                                            }
-                                        }
+                    override fun onRenderedFirstFrame() {
+                        if (firstFrameBitmap == null) {
+                            textureViewRef?.let { tv ->
+                                if (tv.isAvailable && tv.width > 0 && tv.height > 0) {
+                                    try {
+                                        firstFrameBitmap = tv.getBitmap()
+                                    } catch (e: Exception) {
+                                        // Ignore bitmap extraction exception
                                     }
                                 }
                             }
@@ -245,11 +191,10 @@ fun PlayerScreenContent(
             }
         } else null
     }
+
     DisposableEffect(exoPlayer) {
         onDispose {
-            captureJobHolder?.cancel()
-            reverseJobHolder?.cancel()
-            capturedFrames.clear()
+            firstFrameBitmap = null
             exoPlayer?.release()
         }
     }
@@ -274,7 +219,7 @@ fun PlayerScreenContent(
 
     Box(modifier = modifier.fillMaxSize()) {
 
-        // Spotify Canvas looping video layer (full screen background with smooth fade transitions)
+        // Spotify Canvas looping video layer (full screen background)
         AnimatedVisibility(
             visible = hasCanvas,
             enter = fadeIn(animationSpec = tween(500)),
@@ -282,6 +227,25 @@ fun PlayerScreenContent(
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
                 if (exoPlayer != null) {
+                    // BACKGROUND LAYER: First frame of video (or artwork fallback) prevents black screen when looping
+                    val currentBmp = firstFrameBitmap
+                    if (currentBmp != null && !currentBmp.isRecycled) {
+                        Image(
+                            bitmap = currentBmp.asImageBitmap(),
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        com.ruben.foocontrol.ui.components.SmartArtworkImage(
+                            artworkUrl = artworkUrl,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+
+                    // FOREGROUND LAYER: Active ExoPlayer video looping natively with REPEAT_MODE_ONE
                     AndroidView(
                         factory = { ctx ->
                             TextureView(ctx).apply {
@@ -297,32 +261,8 @@ fun PlayerScreenContent(
                             textureViewRef = tv
                             exoPlayer.setVideoTextureView(tv)
                         },
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer { alpha = 0.65f }
+                        modifier = Modifier.fillMaxSize()
                     )
-
-                    // Hardware-accelerated reverse playback bitmap overlay (zero recomposition flicker, smooth crossfade)
-                    if (reverseAlpha > 0f) {
-                        Canvas(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .graphicsLayer { alpha = reverseAlpha }
-                        ) {
-                            currentReverseBitmap?.let { bmp ->
-                                if (!bmp.isRecycled) {
-                                    drawIntoCanvas { canvas ->
-                                        canvas.nativeCanvas.drawBitmap(
-                                            bmp,
-                                            null,
-                                            android.graphics.RectF(0f, 0f, size.width, size.height),
-                                            null
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
                 }
                 // Dark gradient overlay for optimal readability of white text & icons over moving video
                 Box(
@@ -341,29 +281,33 @@ fun PlayerScreenContent(
             }
         }
 
+        // Fixed top NOW PLAYING header (positioned safely below camera notch / cutout)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(top = 32.dp),
+            contentAlignment = Alignment.TopCenter
+        ) {
+            Text(
+                text = "NOW PLAYING",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                color = if (hasCanvas) Color.White else TextSecondary,
+                letterSpacing = 2.sp
+            )
+        }
+
         // Player controls column
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .statusBarsPadding()
+                .padding(top = 44.dp)
                 .padding(horizontal = containerPaddingHorizontal, vertical = containerPaddingVertical),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = if (hasCanvas) Arrangement.Bottom else Arrangement.SpaceBetween
         ) {
-            // Player Header
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = if (hasCanvas) 4.dp else 8.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "NOW PLAYING",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = TextSecondary,
-                    letterSpacing = 2.sp
-                )
-            }
 
             // Album Art Container (Smoothly animates/shrinks when Canvas is active)
             AnimatedVisibility(
@@ -409,7 +353,7 @@ fun PlayerScreenContent(
                 horizontalArrangement = if (hasCanvas) Arrangement.Start else Arrangement.Center,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = if (hasCanvas) 6.dp else 12.dp)
+                    .padding(vertical = if (hasCanvas) 0.dp else 12.dp)
             ) {
                 if (hasCanvas) {
                     Box(
@@ -480,10 +424,6 @@ fun PlayerScreenContent(
                 primaryColor = MaterialTheme.colorScheme.primary
             )
 
-            if (hasCanvas) {
-                Spacer(modifier = Modifier.height(6.dp))
-            }
-
             // Controls
             Row(
                 modifier = Modifier
@@ -501,7 +441,7 @@ fun PlayerScreenContent(
 
             Box(
                 modifier = Modifier
-                    .size(64.dp)
+                    .size(if (hasCanvas) 48.dp else 64.dp)
                     .clip(CircleShape)
                     .background(MaterialTheme.colorScheme.primary)
                     .clickable { onTogglePlayPause() },
@@ -527,35 +467,40 @@ fun PlayerScreenContent(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(bottom = 8.dp),
+                .padding(vertical = if (hasCanvas) 4.dp else 4.dp),
             contentAlignment = Alignment.Center
         ) {
             if (upcomingTrackTitle != null || isShuffle) {
                 Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(20.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .background(GlassCard)
                         .clickable { onNavigate(ScreenState.Queue) }
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                        .padding(
+                            horizontal = if (hasCanvas) 10.dp else 12.dp,
+                            vertical = if (hasCanvas) 4.dp else 6.dp
+                        ),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         text = "UP NEXT  ",
-                        fontSize = 11.sp,
+                        fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
                         color = TextSecondary
                     )
                     Text(
                         text = upcomingTrackTitle ?: "Random track",
-                        fontSize = 12.sp,
+                        fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = TextPrimary
+                        color = TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
-                }
                 }
             }
         }
-    } // end outer Box
+    }
+}
 }
 
 /**

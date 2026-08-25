@@ -67,7 +67,7 @@ fun SmartArtworkImage(
     val animProgress = remember { Animatable(1f) }
 
     LaunchedEffect(artworkUrl) {
-        if (artworkUrl == incomingUrl) return@LaunchedEffect
+        if (artworkUrl == incomingUrl && previousUrl == artworkUrl) return@LaunchedEffect
         if (artworkUrl.isNullOrBlank()) {
             previousUrl = null
             incomingUrl = null
@@ -100,10 +100,15 @@ fun SmartArtworkImage(
 
                 // Now that new cover is 100% on top, update previousUrl
                 previousUrl = artworkUrl
+            } else {
+                // If drawable is null, reset previousUrl so old song cover doesn't get stuck
+                previousUrl = null
+                incomingUrl = artworkUrl
+                animProgress.snapTo(1f)
             }
         } catch (e: Exception) {
+            previousUrl = null
             incomingUrl = artworkUrl
-            previousUrl = artworkUrl
             animProgress.snapTo(1f)
         }
     }
